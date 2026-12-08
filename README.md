@@ -69,13 +69,20 @@ It works in the ncurses frontend too, since it's all text.
 
 ## Install
 
-Copy `bonk-claude.lisp` to `~/.config/lem/` and add this to `init.lisp`:
+```sh
+git clone https://github.com/sl33pii/claude-mode ~/.local/share/lem/extensions/claude-mode
+```
+
+and in `~/.config/lem/init.lisp`:
 
 ```lisp
 (in-package :lem-user)
-(load (merge-pathnames "bonk-claude.lisp" (lem-home)))
+(load "~/.local/share/lem/extensions/claude-mode/bonk-claude.lisp")
 (define-key *global-keymap* "C-c a" 'bonk-claude)   ; I use SPC a
 ```
+
+`bonk-claude.lisp` only loads the rest: the code is in `src/`, one file per part, and the top
+of `bonk-claude.lisp` says what's in each.
 
 You need a recent Lem built from source with the terminal extension working, Claude Code on
 your `PATH` (I wrote this against 2.1.339), and `timeout` from coreutils. Linux only for now,
@@ -85,7 +92,7 @@ The names start with `bonk` because that's the prefix of my own config.
 
 ## Settings
 
-Variables at the top of the file; set them after the `load`.
+Variables in `src/settings.lisp`; set them after the `load`.
 
 | Variable | Default | |
 |---|---|---|
@@ -109,7 +116,7 @@ with `Enter` is the real `claude`, so it isn't masked.
 - It leans on stuff that can change under it. Sessions and their state come from
   `claude agents --json`, which is fine, but the last messages and the subagents are read from
   Claude Code's own files, which aren't documented. It also uses a few unexported Lem symbols
-  (listed at the top of the file).
+  (listed at the top of `bonk-claude.lisp`).
 - You can't change the model of a running background session from outside, so `m` starts a
   copy with the new model and tells you that before doing it.
 - An interactive session running in some terminal outside Lem can't be opened from the panel.
