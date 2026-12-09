@@ -125,7 +125,7 @@ with `Enter` is the real `claude`, so it isn't masked.
 - Tried on one Linux machine with one Claude Code version. Never on macOS or Windows.
 
 The screenshots are the real SDL2 Lem with real sessions, started in a throwaway folder just
-for the pictures (`demo/capture.sh`). `~/projects/shop` isn't a real path, it's the mask above.
+for the pictures. `~/projects/shop` isn't a real path, it's the mask above.
 
 ## Licence
 
