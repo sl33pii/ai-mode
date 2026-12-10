@@ -15,7 +15,8 @@
 ;;;;   a         active / all       r   refresh        i   hide or show the detail
 ;;;;   J K       page the detail    Tab sessions / agent definitions
 ;;;;   Enter     enter the session (or open the .md)   q   quit
-;;;;   n         new background session (N: also asks model and permission mode)
+;;;;   n         new background session: a form with folder, prompt, model and
+;;;;             permission mode (h and l go through the models)
 ;;;;   x         stop         d   remove from the list    R   respawn
 ;;;;   m         copy of the session with another model
 ;;;;
@@ -35,6 +36,7 @@
 ;;;;   detail.lisp      painting the detail
 ;;;;   refresh.lisp     the refresh, the timers and the hooks
 ;;;;   commands.lisp    open, quit, move, filter, sort, enter
+;;;;   form.lisp        the form n and m open in place of the list
 ;;;;   actions.lisp     new, stop, remove, respawn, model
 ;;;;   keys.lisp        the keymap
 ;;;;

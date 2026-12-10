@@ -114,30 +114,40 @@ Asks first only if the session is in the middle of something (working or waiting
 ;; session from outside: each one keeps the options it was born with, and
 ;; `claude --bg --resume <session> --model M' answers that it "keeps its own
 ;; saved options" and starts a COPY (another id, the same conversation, the new
-;; model), idle until you write to it.  That is what m does, and it says so
-;; before doing it.  To change it in the same session: Enter and `/model' inside.
+;; model), idle until you write to it.  That is what m does, and its form says
+;; so.  To change it in the same session: Enter and `/model' inside.
+(defun bonk/claude-model-field (choices)
+  "The field to pick a model from CHOICES, starting on `*bonk-claude-default-model*'
+if it is one of them."
+  (make-bonk-claude-field :key :model :label "Model" :kind :choice
+                          :choices choices
+                          :value (if (member *bonk-claude-default-model* choices :test #'equal)
+                                     *bonk-claude-default-model*
+                                     (first choices))))
+
+(defun bonk/claude-copy-with-model (row form)
+  (let ((model (bonk/claude-form-value form :model)))
+    (bonk/claude-action
+     (format nil "copy of ~A with ~A" (getf row :name) model)
+     (list "--bg" "--resume" (getf row :session-id) "--model" model)
+     ;; From the directory of the session: `--resume' looks for the
+     ;; conversation in the project of the current directory.
+     :directory (getf row :cwd))))
+
 (define-command bonk-claude-model () ()
   "Opens a copy of the background session under the cursor with another model
 (`claude --bg --resume <session> --model M').  The original is left alone."
   (alexandria:when-let ((row (bonk/claude-background-row "model change")))
     (if (null (getf row :session-id))
         (message "Claude: the CLI does not give the conversation id of ~A" (getf row :name))
-        (let ((model (string-trim
-                      " " (prompt-for-string
-                           (format nil "New model for ~A (empty cancels): " (getf row :name))))))
-          (cond ((string= model "")
-                 (message "Claude: cancelled"))
-                ((prompt-for-y-or-n-p
-                  ;; Short: a question wider than the screen scrolls and loses
-                  ;; its beginning.
-                  (format nil "This opens a COPY of ~A with ~A (the original is unchanged). Go on?"
-                          (getf row :name) model))
-                 (bonk/claude-action
-                  (format nil "copy of ~A with ~A" (getf row :name) model)
-                  (list "--bg" "--resume" (getf row :session-id) "--model" model)
-                  ;; From the directory of the session: `--resume' looks for the
-                  ;; conversation in the project of the current directory.
-                  :directory (getf row :cwd))))))))
+        (bonk/claude-open-form
+         (make-bonk-claude-form
+          :title (format nil "Copy ~A with another model" (getf row :name))
+          :note "This starts a COPY (another id, the same conversation); the original is unchanged."
+          ;; "default" is not offered: the copy would keep the model it has.
+          :fields (list (bonk/claude-model-field *bonk-claude-models*)
+                        (make-bonk-claude-field :label "Start the copy" :kind :button))
+          :on-start (lambda (form) (bonk/claude-copy-with-model row form)))))))
 
 (defun bonk/claude-offer-trust (directory)
   "After a \"Workspace not trusted\": offers to open `claude' in DIRECTORY, in a
@@ -154,53 +164,44 @@ Lem terminal, so that you accept the trust question there yourself."
                                      directory *bonk-claude-program*)
                                nil)))
 
-(defun bonk/claude-new (ask-more)
-  "Asks directory and prompt (and, with ASK-MORE, model and permission mode)
-and starts `claude --bg' there."
-  (let* ((directory (uiop:native-namestring
-                     (prompt-for-directory
-                      "New session in: "
-                      :directory (or *bonk-claude-origin-project*
-                                     *bonk-claude-origin-directory*
-                                     (namestring (user-homedir-pathname)))
-                      :existing t)))
-         (prompt (string-trim " " (prompt-for-string "Prompt (empty cancels): ")))
-         (model (and ask-more
-                     (string-trim " " (prompt-for-string "Model (empty: the one in your settings): "))))
-         (mode (and ask-more
-                    (string-trim
-                     " "
-                     (prompt-for-string
-                      "Permission mode (empty: the one in your settings): "
-                      :completion-function
-                      (lambda (text)
-                        (completion text *bonk-claude-permission-modes*)))))))
-    (cond ((string= prompt "")
-           (message "Claude: cancelled (empty prompt)"))
-          ((and mode (string/= mode "")
-                (not (member mode *bonk-claude-permission-modes* :test #'string=)))
-           (message "Claude: \"~A\" is not a permission mode (~{~A~^, ~})"
-                    mode *bonk-claude-permission-modes*))
-          (t
-           (bonk/claude-action
-            (format nil "new session in ~A" (bonk/claude-short-path directory 40))
-            (append (list "--bg")
-                    (and model (string/= model "") (list "--model" model))
-                    (and mode (string/= mode "") (list "--permission-mode" mode))
-                    ;; `--' so that a prompt starting with a dash is not taken
-                    ;; for an option.
-                    (list "--" prompt))
-            :directory directory
-            :after (lambda (code output)
-                     (when (and (not (eql code 0))
-                                (search "not trusted" output :test #'char-equal))
-                       (bonk/claude-offer-trust directory))))))))
+(defun bonk/claude-start-session (form)
+  "Starts `claude --bg' with what FORM says."
+  (let ((directory (bonk/claude-form-value form :directory))
+        (model (bonk/claude-form-value form :model))
+        (mode (bonk/claude-form-value form :permission-mode)))
+    (bonk/claude-action
+     (format nil "new session in ~A with ~A" (bonk/claude-short-path directory 40)
+             (or model "the default model"))
+     (append (list "--bg")
+             (and model (list "--model" model))
+             (and mode (list "--permission-mode" mode))
+             ;; `--' so that a prompt starting with a dash is not taken for an
+             ;; option.
+             (list "--" (bonk/claude-form-value form :prompt)))
+     :directory directory
+     :after (lambda (code output)
+              (when (and (not (eql code 0))
+                         (search "not trusted" output :test #'char-equal))
+                (bonk/claude-offer-trust directory))))))
 
 (define-command bonk-claude-new () ()
-  "New background session: asks the directory (by default, the project of the
-buffer the panel was opened from) and the prompt."
-  (bonk/claude-new nil))
-
-(define-command bonk-claude-new-with-options () ()
-  "Like n, and also asks the model and the permission mode."
-  (bonk/claude-new t))
+  "New background session: opens a form with the folder (by default, the
+project of the buffer the panel was opened from), the prompt, the model and the
+permission mode, with the cursor on the prompt."
+  (bonk/claude-open-form
+   (make-bonk-claude-form
+    :title "New background session"
+    :fields (list (make-bonk-claude-field
+                   :key :directory :label "Folder" :kind :directory
+                   :value (or *bonk-claude-origin-project*
+                              *bonk-claude-origin-directory*
+                              (namestring (user-homedir-pathname))))
+                  (make-bonk-claude-field :key :prompt :label "Prompt" :kind :text
+                                          :value "" :required t)
+                  (bonk/claude-model-field (cons nil *bonk-claude-models*))
+                  (make-bonk-claude-field :key :permission-mode :label "Permissions"
+                                          :kind :choice
+                                          :choices (cons nil *bonk-claude-permission-modes*))
+                  (make-bonk-claude-field :label "Start the session" :kind :button))
+    :cursor 1                           ; on the prompt
+    :on-start #'bonk/claude-start-session)))

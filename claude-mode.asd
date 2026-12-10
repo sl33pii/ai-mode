@@ -21,5 +21,6 @@
                (:file "detail")
                (:file "refresh")
                (:file "commands")
+               (:file "form")
                (:file "actions")
                (:file "keys")))

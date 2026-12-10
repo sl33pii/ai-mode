@@ -23,9 +23,18 @@
 (defvar *bonk-claude-action-timeout* 30
   "Seconds an action (new, stop, remove, respawn) is allowed to take.")
 
+(defvar *bonk-claude-models* '("fable" "opus" "sonnet" "haiku")
+  "The models n and m let you choose from: aliases or full model names, as
+`--model' takes them.  n also offers \"default\", which passes no `--model'.")
+
+(defvar *bonk-claude-default-model* nil
+  "The model selected when the form of n or m opens: one of `*bonk-claude-models*',
+or NIL for \"default\" (the model in your Claude Code settings; m, which has no
+\"default\", then starts on the first model).")
+
 (defvar *bonk-claude-permission-modes*
   '("acceptEdits" "auto" "bypassPermissions" "manual" "dontAsk" "plan")
-  "The values of `--permission-mode' that N offers (from `claude --help').")
+  "The values of `--permission-mode' that n offers (from `claude --help').")
 
 (defvar *bonk-claude-show-subagents* t
   "If not NIL, the unfinished subagents of each live session are listed under it.
