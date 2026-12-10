@@ -39,8 +39,7 @@ top, and the right side shows what it's asking.
 | Key | |
 |---|---|
 | `Enter` | open the session in a Lem terminal (`claude attach`) |
-| `n` | new background session: asks for a folder and a prompt |
-| `N` | same, and also asks for model and permission mode |
+| `n` | new background session: a form with folder, prompt, model and permission mode |
 | `x` | stop |
 | `d` | remove from the list |
 | `R` | respawn |
@@ -54,9 +53,18 @@ Anything destructive asks first, and tells you which session it's about:
 
 ![Confirmation before stopping](img/stop-confirm.png)
 
-| `n`, then the prompt | The new row shows up by itself |
+`n` opens a form instead of asking one thing after another. The cursor starts on the prompt;
+`Enter` writes it, `h`/`l` go through the models and permission modes (no typing model names),
+and `s` starts it. Model and permission mode always have one selected: `default` means no
+`--model` flag, so you get whatever your Claude Code settings say.
+
+| `n`: the form | Prompt written, `l` to pick a model |
 |---|---|
-| ![Prompt for a new session](img/new-prompt.png) | ![The CLI's answer and the new row](img/new-done.png) |
+| ![The new session form](img/new-form.png) | ![A model picked in the form](img/new-model.png) |
+
+| `s`: the new row shows up by itself | `m`: same model picker for the copy |
+|---|---|
+| ![The CLI's answer and the new row](img/new-done.png) | ![The form of m](img/model-copy.png) |
 
 | `Enter`: the session, in a Lem terminal | Back in the panel |
 |---|---|
@@ -100,6 +108,8 @@ Variables in `src/settings.lisp`; set them after the `load`.
 | `*bonk-claude-interval*` | `3000` | ms between refreshes |
 | `*bonk-claude-action-timeout*` | `30` | seconds an action may take |
 | `*bonk-claude-show-subagents*` | `t` | list subagents under their session |
+| `*bonk-claude-models*` | `("fable" "opus" "sonnet" "haiku")` | what `n` and `m` let you pick |
+| `*bonk-claude-default-model*` | `nil` | the one picked when the form opens (`nil` is `default`) |
 
 If you don't want a folder name showing up in a screenshot or a screen share, you can have the
 panel paint it as something else:
