@@ -10,31 +10,40 @@
 (in-package :lem-user)
 
 ;;; --- the state of a session, in words -----------------------------------------
-(defun bonk/claude-state (session)
+(defun bonk/ai-state (session)
   "Returns three values for SESSION: the word for its state, its attribute and
 its rank in the order by state.  It only uses what the CLI says: `waiting' is
 the one waiting for an answer.  An unknown value is shown as is."
   (let ((status (getf session :status))
         (state (getf session :state)))
-    (cond ((equal status "waiting") (values "WAITING" 'bonk-claude-waiting-attribute 0))
+    (cond ((getf session :local)
+           (ecase (getf session :chat-status)
+             (:starting (values "loading" 'bonk-ai-busy-attribute 1))
+             (:working (values "working" 'bonk-ai-busy-attribute 1))
+             (:idle (cond ((getf session :failed) (values "failed" 'bonk-ai-error-attribute 2))
+                          ((getf session :problem) (values "idle" 'bonk-ai-error-attribute 2))
+                          (t (values "idle" 'bonk-ai-idle-attribute 2))))
+             (:stopped (values "stopped" 'bonk-ai-dim-attribute 4))))
+          ((equal status "waiting") (values "WAITING" 'bonk-ai-waiting-attribute 0))
           ;; Stopped: the CLI has said `stopped' at times, and at others it keeps
           ;; the previous `state' and only drops the `pid'.  No process: stopped.
           ((or (equal state "stopped")
                (and (null (getf session :pid))
                     (equal (getf session :kind) "background")))
-           (values "stopped" 'bonk-claude-dim-attribute 4))
-          ((equal status "busy") (values "working" 'bonk-claude-busy-attribute 1))
-          ((equal state "done") (values "done" 'bonk-claude-dim-attribute 3))
-          ((equal status "idle") (values "idle" 'bonk-claude-idle-attribute 2))
-          (t (values (or status state "?") 'bonk-claude-dim-attribute 5)))))
+           (values "stopped" 'bonk-ai-dim-attribute 4))
+          ((equal status "busy") (values "working" 'bonk-ai-busy-attribute 1))
+          ((equal state "done") (values "done" 'bonk-ai-dim-attribute 3))
+          ((equal status "idle") (values "idle" 'bonk-ai-idle-attribute 2))
+          (t (values (or status state "?") 'bonk-ai-dim-attribute 5)))))
 
-(defun bonk/claude-kind (session)
+(defun bonk/ai-kind (session)
   (let ((kind (getf session :kind)))
     (cond ((equal kind "interactive") "int")
           ((equal kind "background") "bg")
+          ((equal kind "local") "loc")
           (t (or kind "?")))))
 
-(defun bonk/claude-wrap-header (width lines)
+(defun bonk/ai-wrap-header (width lines)
   "LINES (STRING, (STRING . ATTRIBUTE) or NIL) without the NILs and with the
 lines that do not fit in WIDTH split in several, each piece with its attribute."
   (loop :for line :in lines
@@ -42,32 +51,32 @@ lines that do not fit in WIDTH split in several, each piece with its attribute."
           :append (let ((text (if (consp line) (car line) line)))
                     (mapcar (lambda (piece)
                               (if (consp line) (cons piece (cdr line)) piece))
-                            (bonk/claude-wrap text width)))))
+                            (bonk/ai-wrap text width)))))
 
-(defun bonk/claude-session-plan (session width)
+(defun bonk/ai-session-plan (session width)
   "The detail plan of SESSION for a window WIDTH columns wide."
-  (multiple-value-bind (word attribute) (bonk/claude-state session)
+  (multiple-value-bind (word attribute) (bonk/ai-state session)
     (let* ((background (equal (getf session :kind) "background"))
            (alive (getf session :pid))
            (transcript (ignore-errors
-                        (bonk/claude-transcript (getf session :session-id) width)))
+                        (bonk/ai-transcript (getf session :session-id) width)))
            (logs (and background alive (getf session :id)
-                      (ignore-errors (bonk/claude-logs-body (getf session :id) width))))
+                      (ignore-errors (bonk/ai-logs-body (getf session :id) width))))
            (body (or logs
                      (getf transcript :body)
-                     (bonk/claude-wrap-header
+                     (bonk/ai-wrap-header
                       width
                       (list (cons (if (getf session :session-id)
                                       "cannot find the conversation of this session"
                                       "the CLI does not give the conversation id")
-                                  'bonk-claude-dim-attribute))))))
+                                  'bonk-ai-dim-attribute))))))
       (list
        :header
-       (bonk/claude-wrap-header
+       (bonk/ai-wrap-header
         width
                (list
-                (cons (bonk/claude-fit (getf session :name) (min width (length (getf session :name))))
-                      'bonk-claude-title-attribute)
+                (cons (bonk/ai-fit (getf session :name) (min width (length (getf session :name))))
+                      'bonk-ai-title-attribute)
                 (cons (format nil "~A~@[: ~A~]" word (getf session :waiting-for)) attribute)
                 (format nil "~A~@[ · pid ~D~]~@[ · id ~A~]~@[ · open ~A~]"
                         (cond ((equal (getf session :kind) "interactive") "interactive")
@@ -76,22 +85,22 @@ lines that do not fit in WIDTH split in several, each piece with its attribute."
                         (getf session :pid)
                         (getf session :id)
                         (and (getf session :started)
-                             (bonk/claude-age (- (bonk/claude-unix-now) (getf session :started)))))
-                (bonk/claude-short-path (getf session :cwd) width)
+                             (bonk/ai-age (- (bonk/ai-unix-now) (getf session :started)))))
+                (bonk/ai-short-path (getf session :cwd) width)
                 (and (or (getf transcript :model) (getf transcript :input-tokens))
                      (format nil "~@[~A~]~@[ · last request: ~D k input tokens~]"
                              (getf transcript :model)
                              (and (getf transcript :input-tokens)
                                   (round (getf transcript :input-tokens) 1000))))
                 (and (getf transcript :title)
-                     (bonk/claude-fit (format nil "title: ~A" (getf transcript :title))
+                     (bonk/ai-fit (format nil "title: ~A" (getf transcript :title))
                                       (min width (+ 7 (length (getf transcript :title))))))
                 (cons (format nil "── ~A "
                               (if logs "screen (claude logs)" "conversation"))
-                      'bonk-claude-dim-attribute)))
+                      'bonk-ai-dim-attribute)))
        :body body))))
 
-(defun bonk/claude-definition-plan (definition width)
+(defun bonk/ai-definition-plan (definition width)
   "The detail plan of an agent definition: the beginning of the file."
   (let* ((file (getf definition :key))
          (lines (handler-case
@@ -99,25 +108,109 @@ lines that do not fit in WIDTH split in several, each piece with its attribute."
                       (loop :repeat 300
                             :for line := (read-line in nil)
                             :while line
-                            :append (or (bonk/claude-wrap (bonk/claude-clean line) width)
+                            :append (or (bonk/ai-wrap (bonk/ai-clean line) width)
                                         (list ""))))
                   (error (condition)
-                    (list (cons (bonk/claude-clean (princ-to-string condition))
-                                'bonk-claude-error-attribute))))))
-    (list :header (list (cons (getf definition :name) 'bonk-claude-title-attribute)
-                        (bonk/claude-short-path file width)
-                        (cons "── file " 'bonk-claude-dim-attribute))
+                    (list (cons (bonk/ai-clean (princ-to-string condition))
+                                'bonk-ai-error-attribute))))))
+    (list :header (list (cons (getf definition :name) 'bonk-ai-title-attribute)
+                        (bonk/ai-short-path file width)
+                        (cons "── file " 'bonk-ai-dim-attribute))
           :body lines
           :top t)))                     ; a file is read from the top
 
-(defun bonk/claude-safe-plan (row width)
-  "The plan of ROW (session or definition); an error becomes a line of the plan."
+(defun bonk/ai-alive-p (row)
+  "Is ROW a session that is running: a Claude Code one with a process, or a
+local one that has not ended?"
+  (if (getf row :local)
+      (not (eq (getf row :chat-status) :stopped))
+      (getf row :pid)))
+
+;;; --- local sessions and models ---------------------------------------------------
+;;; Their rows are made in the editor thread (local-chat.lisp, list.lisp) with a
+;;; copy of everything the detail needs, so these only read the row.
+(defun bonk/ai-conversation-lines (history partial name width)
+  "The lines of a local conversation: HISTORY ((ROLE . TEXT) ...) and, if not
+NIL, the answer still coming in (PARTIAL).  NAME heads the model's lines."
+  (let ((body '()))
+    (flet ((add (who text)
+             (let* ((text (if (< 4000 (length text))
+                              (concatenate 'string "[…] " (subseq text (- (length text) 4000)))
+                              text))
+                    (lines (bonk/ai-wrap (format nil "~A: ~A" (if (eq who :user) "you" name) text)
+                                         width)))
+               (push "" body)
+               (dolist (line lines)
+                 (push (if (eq who :user) (cons line 'bonk-ai-user-attribute) line) body)))))
+      ;; The last 40 messages are enough.
+      (dolist (message (last history 40))
+        (add (if (equal (car message) "user") :user :assistant) (cdr message)))
+      (when partial
+        (add :assistant (if (string= partial "") "…" (concatenate 'string partial " …")))))
+    (nreverse body)))
+
+(defun bonk/ai-local-plan (row width)
+  "The detail plan of a local session."
+  (multiple-value-bind (word attribute) (bonk/ai-state row)
+    (let ((timings (getf row :timings)))
+      (list
+       :header
+       (bonk/ai-wrap-header
+        width
+        (list (cons (getf row :name) 'bonk-ai-title-attribute)
+              (cons (format nil "~A~@[: ~A~]" word (getf row :problem))
+                    (if (getf row :problem) 'bonk-ai-error-attribute attribute))
+              (format nil "local · ~A · open ~A · buffer ~A"
+                      (getf row :model-name)
+                      (bonk/ai-age (- (bonk/ai-unix-now) (getf row :started)))
+                      (getf row :buffer-name))
+              (format nil "server: ~A" (getf row :server))
+              (and timings
+                   (format nil "last answer: ~D tokens in, ~D out at ~,1F tok/s"
+                           (first timings) (second timings) (third timings)))
+              (cons "── conversation " 'bonk-ai-dim-attribute)))
+       :body (or (bonk/ai-conversation-lines (getf row :history) (getf row :partial)
+                                             (getf row :model-name) width)
+                 (list (cons (cond ((eq (getf row :chat-status) :stopped)
+                                    "nothing said; Enter opens it, R wakes it up")
+                                   ((getf row :failed)
+                                    "nothing said: R tries to start its server again")
+                                   (t "nothing said yet: Enter opens the chat"))
+                             'bonk-ai-dim-attribute)))))))
+
+(defun bonk/ai-model-plan (row width)
+  "The detail plan of a local model."
+  (let ((command (ignore-errors (bonk/ai-server-command row))))
+    (list
+     :header
+     (bonk/ai-wrap-header
+      width
+      (list (cons (getf row :name) 'bonk-ai-title-attribute)
+            (cons (or (getf row :served) "not running") (if (getf row :served)
+                                                            'bonk-ai-busy-attribute
+                                                            'bonk-ai-dim-attribute))
+            (format nil "served as ~A · ~A" (getf row :id) (bonk/ai-size-text (getf row :size)))
+            (bonk/ai-short-path (getf row :file) 1000)
+            (cons "── served with " 'bonk-ai-dim-attribute)))
+     :body (append (bonk/ai-wrap (format nil "~{~A~^ ~}"
+                                         (mapcar (lambda (part) (bonk/ai-short-path part 10000))
+                                                 command))
+                                 width)
+                   (list ""
+                         (cons "Enter launches a session with it: the chat opens, and"
+                               'bonk-ai-dim-attribute)
+                         (cons "its server starts if it is not up." 'bonk-ai-dim-attribute)))
+     :top t)))
+
+(defun bonk/ai-safe-plan (row width)
+  "The plan of ROW (session, definition or model); an error becomes a line of the plan."
   (handler-case
-      (if (getf row :scope)
-          (bonk/claude-definition-plan row width)
-          (bonk/claude-session-plan row width))
+      (cond ((getf row :scope) (bonk/ai-definition-plan row width))
+            ((getf row :local) (bonk/ai-local-plan row width))
+            ((getf row :file) (bonk/ai-model-plan row width))
+            (t (bonk/ai-session-plan row width)))
     (error (condition)
-      (list :header (list (cons (or (getf row :name) "") 'bonk-claude-title-attribute))
+      (list :header (list (cons (or (getf row :name) "") 'bonk-ai-title-attribute))
             :body (list (cons (format nil "no detail: ~A"
-                                      (bonk/claude-clean (princ-to-string condition)))
-                              'bonk-claude-error-attribute))))))
+                                      (bonk/ai-clean (princ-to-string condition)))
+                              'bonk-ai-error-attribute))))))

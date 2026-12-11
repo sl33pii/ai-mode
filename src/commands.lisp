@@ -5,153 +5,176 @@
 
 (in-package :lem-user)
 
-(define-command bonk-claude () ()
+(define-command bonk-ai () ()
   "Opens the Claude Code sessions panel."
-  (unless (eq (current-buffer) (bonk/claude-live-buffer *bonk-claude-buffer*))
+  (unless (eq (current-buffer) (bonk/ai-live-buffer *bonk-ai-buffer*))
     ;; Where we come from: for the definitions of the project, for the default
     ;; directory of a new session, and to go back with q.
-    (setf *bonk-claude-origin-directory* (ignore-errors (buffer-directory (current-buffer)))
+    (setf *bonk-ai-origin-directory* (ignore-errors (buffer-directory (current-buffer)))
           ;; `bonk/project-root' is a helper of the author's own init.lisp;
           ;; without it, the root Lem finds is used.
-          *bonk-claude-origin-project* (ignore-errors
+          *bonk-ai-origin-project* (ignore-errors
                                         (namestring
                                          (if (fboundp 'bonk/project-root)
                                              (funcall 'bonk/project-root (buffer-directory))
                                              (lem-core/commands/project:find-root
                                               (buffer-directory)))))
-          *bonk-claude-previous-buffer* (current-buffer)))
-  (switch-to-buffer (bonk/claude-buffer))
-  (bonk/claude-open-windows)
-  (bonk/claude-paint-list)
-  (bonk/claude-start-timer)
-  (bonk/claude-refresh))
+          *bonk-ai-previous-buffer* (current-buffer)))
+  (switch-to-buffer (bonk/ai-buffer))
+  (bonk/ai-open-windows)
+  (bonk/ai-paint-list)
+  (bonk/ai-start-timer)
+  (bonk/ai-refresh))
 
-(define-command bonk-claude-quit () ()
+(define-command bonk-ai-quit () ()
   "Closes the panel and goes back to the previous buffer."
-  (bonk/claude-stop-timer)
-  (bonk/claude-close-windows)
-  (let ((previous (bonk/claude-live-buffer *bonk-claude-previous-buffer*))
-        (panel (bonk/claude-live-buffer *bonk-claude-buffer*)))
+  (bonk/ai-stop-timer)
+  (bonk/ai-close-windows)
+  (let ((previous (bonk/ai-live-buffer *bonk-ai-previous-buffer*))
+        (panel (bonk/ai-live-buffer *bonk-ai-buffer*)))
     (when (and previous (not (eq previous panel)))
       (switch-to-buffer previous))
     (when panel
       (bury-buffer panel))))
 
-(defun bonk/claude-move (function)
+(defun bonk/ai-move (function)
   "Moves the cursor to the selectable row FUNCTION says; it receives the list
 of selectable lines and the current line and returns the target line."
-  (let* ((buffer (bonk/claude-buffer))
+  (let* ((buffer (bonk/ai-buffer))
          (point (buffer-point buffer))
-         (lines (mapcar #'car (bonk/claude-selectable)))
+         (lines (mapcar #'car (bonk/ai-selectable)))
          (target (and lines (funcall function lines (line-number-at-point point)))))
     (when target
       (move-to-line point target)
       (line-start point))))
 
-(define-command bonk-claude-next () ()
+(define-command bonk-ai-next () ()
   "Next row."
-  (bonk/claude-move (lambda (lines current)
+  (bonk/ai-move (lambda (lines current)
                       (or (find-if (lambda (line) (< current line)) lines)
                           (first (last lines))))))
 
-(define-command bonk-claude-previous () ()
+(define-command bonk-ai-previous () ()
   "Previous row."
-  (bonk/claude-move (lambda (lines current)
+  (bonk/ai-move (lambda (lines current)
                       (or (find-if (lambda (line) (< line current)) lines :from-end t)
                           (first lines)))))
 
-(define-command bonk-claude-first () ()
+(define-command bonk-ai-first () ()
   "First row."
-  (bonk/claude-move (lambda (lines current) (declare (ignore current)) (first lines)))
+  (bonk/ai-move (lambda (lines current) (declare (ignore current)) (first lines)))
   ;; All the way up, so that the header shows too.
-  (alexandria:when-let ((window (bonk/claude-list-window)))
-    (move-point (window-view-point window) (buffer-start-point (bonk/claude-buffer)))))
+  (alexandria:when-let ((window (bonk/ai-list-window)))
+    (move-point (window-view-point window) (buffer-start-point (bonk/ai-buffer)))))
 
-(define-command bonk-claude-last () ()
+(define-command bonk-ai-last () ()
   "Last row."
-  (bonk/claude-move (lambda (lines current) (declare (ignore current)) (first (last lines)))))
+  (bonk/ai-move (lambda (lines current) (declare (ignore current)) (first (last lines)))))
 
-(define-command bonk-claude-refresh-now () ()
-  "Refreshes the list now and clears the notice of the last action."
-  (setf *bonk-claude-notice* nil)
-  (bonk/claude-refresh)
-  (message "Claude: refreshing…"))
+(define-command bonk-ai-refresh-now () ()
+  "Refreshes the list now (looking for local models again too) and clears the
+notices of the last action and of the local server."
+  (setf *bonk-ai-notice* nil
+        *bonk-ai-server-note* nil)
+  (bonk/ai-refresh)
+  (message "AI: refreshing…"))
 
-(define-command bonk-claude-toggle-all () ()
+(define-command bonk-ai-toggle-all () ()
   "Toggles between only the active sessions and all (finished ones too)."
-  (setf *bonk-claude-all* (not *bonk-claude-all*))
-  (bonk/claude-refresh))
+  (setf *bonk-ai-all* (not *bonk-ai-all*))
+  (bonk/ai-refresh))
 
-(define-command bonk-claude-cycle-sort () ()
+(define-command bonk-ai-cycle-sort () ()
   "Changes the order: state, age (newest first), name, project."
   (let ((orders '(:state :age :name :project)))
-    (setf *bonk-claude-sort*
-          (or (second (member *bonk-claude-sort* orders)) (first orders))))
-  (bonk/claude-paint-list))
+    (setf *bonk-ai-sort*
+          (or (second (member *bonk-ai-sort* orders)) (first orders))))
+  (bonk/ai-paint-list))
 
-(define-command bonk-claude-filter () ()
+(define-command bonk-ai-filter () ()
   "Filters the rows by text (name, project, state).  Empty clears the filter."
   (let ((text (prompt-for-string "Filter (empty clears it): ")))
-    (setf *bonk-claude-filter* (and (plusp (length text)) text)))
-  (bonk/claude-paint-list)
-  (setf *bonk-claude-detail-key* :stale))
+    (setf *bonk-ai-filter* (and (plusp (length text)) text)))
+  (bonk/ai-paint-list)
+  (setf *bonk-ai-detail-key* :stale))
 
-(define-command bonk-claude-toggle-detail () ()
+(define-command bonk-ai-toggle-detail () ()
   "Hides or shows the detail column."
-  (setf *bonk-claude-detail-on* (not *bonk-claude-detail-on*))
-  (bonk/claude-open-windows)
-  (bonk/claude-paint-list)
-  (setf *bonk-claude-detail-key* :stale))
+  (setf *bonk-ai-detail-on* (not *bonk-ai-detail-on*))
+  (bonk/ai-open-windows)
+  (bonk/ai-paint-list)
+  (setf *bonk-ai-detail-key* :stale))
 
-(define-command bonk-claude-toggle-view () ()
-  "Toggles between the sessions and the agent definitions."
-  (setf *bonk-claude-view* (if (eq *bonk-claude-view* :sessions) :definitions :sessions)
-        *bonk-claude-filter* nil)
-  (bonk/claude-open-windows)             ; the bar may change height
-  (bonk/claude-paint-help)
-  (bonk/claude-paint-list)
-  (bonk-claude-first)
-  (setf *bonk-claude-detail-key* :stale))
+(define-command bonk-ai-toggle-view () ()
+  "Goes round the views: sessions, agent definitions, local models."
+  (setf *bonk-ai-view* (ecase *bonk-ai-view*
+                         (:sessions :definitions)
+                         (:definitions :models)
+                         (:models :sessions))
+        *bonk-ai-filter* nil)
+  (bonk/ai-open-windows)             ; the bar may change height
+  (bonk/ai-paint-help)
+  (bonk/ai-paint-list)
+  (bonk-ai-first)
+  (setf *bonk-ai-detail-key* :stale))
 
-(defun bonk/claude-scroll-detail (direction)
+(defun bonk/ai-scroll-detail (direction)
   "Moves the detail half a page: towards the oldest if DIRECTION is 1."
-  (alexandria:when-let ((window (bonk/claude-detail-window)))
+  (alexandria:when-let ((window (bonk/ai-detail-window)))
     (let ((half (max 1 (floor (window-height window) 2))))
       ;; In a file (read from the top) K goes up and J down; in a
       ;; conversation (the end is shown) K goes back in time.
-      (incf *bonk-claude-detail-offset*
-            (* half direction (if (getf *bonk-claude-detail-plan* :top) -1 1))))
-    (bonk/claude-paint-detail)))
+      (incf *bonk-ai-detail-offset*
+            (* half direction (if (getf *bonk-ai-detail-plan* :top) -1 1))))
+    (bonk/ai-paint-detail)))
 
-(define-command bonk-claude-detail-up () ()
+(define-command bonk-ai-detail-up () ()
   "Scrolls the detail up half a page."
-  (bonk/claude-scroll-detail 1))
+  (bonk/ai-scroll-detail 1))
 
-(define-command bonk-claude-detail-down () ()
+(define-command bonk-ai-detail-down () ()
   "Scrolls the detail down half a page."
-  (bonk/claude-scroll-detail -1))
+  (bonk/ai-scroll-detail -1))
 
-(define-command bonk-claude-enter () ()
-  "In the definitions, opens the .md.  In the sessions, enters the session:
+(define-command bonk-ai-enter () ()
+  "In the definitions, opens the .md.  In the local models, launches a session
+with the model under the cursor (its server starts) and opens its chat.  In the
+sessions, enters the session: a local one opens its chat; a Claude Code one
 jumps to its Lem terminal if it already has one; if it is a background
 session, opens `claude attach' in a new terminal; if it is interactive and
 lives in a terminal outside Lem, says so and opens nothing (opening it here
 would be a second copy of a live conversation)."
-  (let* ((row (bonk/claude-current-row))
-         (buffer (and row (not (getf row :scope)) (bonk/claude-session-buffer row))))
+  (let* ((row (bonk/ai-current-row))
+         (buffer (and row (not (getf row :scope)) (not (getf row :file)) (not (getf row :local))
+                      (bonk/ai-session-buffer row))))
     (cond ((null row)
-           (message "Claude: no row under the cursor"))
+           (message "AI: no row under the cursor"))
           ((getf row :scope)
            (find-file (getf row :key)))
+          ((getf row :local)
+           (let ((chat (getf row :chat)))
+             (if (bonk/ai-chat-live-p chat)
+                 (progn (bonk/ai-show-chat chat)
+                        (message "AI: ~A · C-c C-c sends · run bonk-ai to come back"
+                                 (bonk/ai-chat-name chat)))
+                 (message "AI: that chat was closed"))))
+          ((getf row :file)
+           (let ((model (find (getf row :name) (bonk/ai-local-models)
+                              :key (lambda (model) (getf model :name)) :test #'equal)))
+             (if model
+                 (progn (bonk/ai-show-chat (bonk/ai-launch-local model))
+                        (message "AI: new chat with ~A · C-c C-c sends · run bonk-ai to come back"
+                                 (getf model :name)))
+                 (message "AI: ~A is no longer there" (getf row :name)))))
           (buffer
-           (bonk/claude-show-session-buffer buffer))
+           (bonk/ai-show-session-buffer buffer))
           ((and (equal (getf row :kind) "background") (getf row :id))
            (let ((stopped (null (getf row :pid))))
-             (bonk/claude-attach row)
-             (message "Claude: ~A~:[~; (it was stopped: attach wakes it up)~] · C-z detaches · run bonk-claude to come back"
+             (bonk/ai-attach row)
+             (message "AI: ~A~:[~; (it was stopped: attach wakes it up)~] · C-z detaches · run bonk-ai to come back"
                       (getf row :name) stopped)))
           ((equal (getf row :kind) "interactive")
-           (message "Claude: ~A lives in a terminal outside Lem~@[ (pid ~D)~]: it cannot be entered from here"
+           (message "AI: ~A lives in a terminal outside Lem~@[ (pid ~D)~]: it cannot be entered from here"
                     (getf row :name) (getf row :pid)))
           (t
-           (message "Claude: no way to enter a session of kind ~A" (getf row :kind))))))
+           (message "AI: no way to enter a session of kind ~A" (getf row :kind))))))

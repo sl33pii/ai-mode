@@ -11,7 +11,7 @@
 ;;; and a cursor, and apply each command.  Only the commands seen in the output
 ;;; are understood (cursor, erase, save and restore the cursor); colours and
 ;;; everything else are ignored.
-(defun bonk/claude-screen-lines (text)
+(defun bonk/ai-screen-lines (text)
   "The screen left after sending TEXT to a terminal, as a list of lines."
   (let ((rows (make-hash-table))
         (row 0) (column 0) (saved-row 0) (saved-column 0)
@@ -108,7 +108,7 @@
             :collect (let ((line (gethash number rows)))
                        (if line (string-right-trim " " (coerce line 'string)) ""))))))
 
-(defun bonk/claude-squeeze-rules (line)
+(defun bonk/ai-squeeze-rules (line)
   "LINE with its rules (─────) cut down to 20 characters: the screen of the
 session is some 200 columns wide and its separators do not fit in the detail."
   (with-output-to-string (out)
@@ -122,13 +122,13 @@ session is some 200 columns wide and its separators do not fit in the detail."
                 (when (< run 20)
                   (write-char character out))))))
 
-(defun bonk/claude-logs-body (id width)
+(defun bonk/ai-logs-body (id width)
   "What `claude logs ID' shows, ready for the detail, or NIL if there is nothing."
-  (multiple-value-bind (output code) (bonk/claude-run (list "logs" id))
+  (multiple-value-bind (output code) (bonk/ai-claude-run (list "logs" id))
     (when (and (eql code 0)
                (find #\escape output))  ; without terminal codes it is an error message
-      (let* ((lines (mapcar (lambda (line) (bonk/claude-mask (bonk/claude-squeeze-rules line)))
-                            (bonk/claude-screen-lines output)))
+      (let* ((lines (mapcar (lambda (line) (bonk/ai-mask (bonk/ai-squeeze-rules line)))
+                            (bonk/ai-screen-lines output)))
              (result '())
              (blank t))
         ;; Drop repeated blank lines, and split each line at WIDTH.
