@@ -129,7 +129,7 @@ It works in the ncurses frontend too, since it's all text.
 ## Install
 
 ```sh
-git clone https://github.com/sl33pii/claude-mode ~/.local/share/lem/extensions/ai-mode
+git clone https://github.com/sl33pii/ai-mode ~/.local/share/lem/extensions/ai-mode
 ```
 
 and in `~/.config/lem/init.lisp`:
