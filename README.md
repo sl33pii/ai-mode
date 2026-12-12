@@ -92,8 +92,9 @@ in `~/.local/share/lem/ai-mode/` (the token file readable only by you) and check
 instance answers. You can paste the address straight from the browser: anything after `#` and
 the trailing slash are dropped. If both are set, the environment variable wins.
 
-The token is only needed if your instance has authentication on (the default). Make one in
-Odysseus under Settings → Account → Personal API tokens, with the `chat` scope. The setup prompt
+The token is only needed if your instance has authentication on (the default). An admin makes
+one in Odysseus's admin panel, under API tokens, with the `chat` scope (newer versions also let
+any user make their own under Settings → Account). The setup prompt
 shows it as you type, so if that bothers you, write it to
 `~/.local/share/lem/ai-mode/odysseus-token` yourself (`chmod 600`) or put it in
 `LEM_AI_ODYSSEUS_TOKEN`. It reaches `curl` through a header file only you can read, never on
@@ -287,8 +288,8 @@ what is drawn. The terminal you get with `Enter` is the real `claude`, so it isn
 - Local sessions live in this Lem: they aren't saved, and quitting Lem stops their server.
   The whole conversation is sent with each question; when it outgrows the server's context,
   the server says so in red and `C-c C-n` starts over.
-- Odysseus was only tried against a stand-in server that answers the way its code says, not a
-  real instance yet.
+- Odysseus was tried against one real instance (version 1.0.3) and against a stand-in server
+  for the failure cases (host off, cut stream, bad token).
 - Tried on one Linux machine with one Claude Code version. Never on macOS or Windows.
 
 The screenshots are the real SDL2 Lem with real sessions: Claude Code ones started in a

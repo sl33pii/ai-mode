@@ -4,9 +4,9 @@
 ;;;; usually on another machine of the network): its address and token, the
 ;;;; check of whether it answers, its models, its conversations, and its
 ;;;; backend for the chat buffers (local-chat.lisp).  The API is not documented
-;;;; for clients: what is here was read from its code (routes/, app.py) and has
-;;;; to be checked against a real instance; if it changed, this is the file to
-;;;; correct.
+;;;; for clients: what is here was read from its code (routes/, app.py) and
+;;;; checked against a real instance, version 1.0.3; if a version changes it,
+;;;; this is the file to correct.
 ;;;;
 ;;;; What it uses of Odysseus:
 ;;;;   GET   /api/health                 does it answer (no token needed)
@@ -15,8 +15,11 @@
 ;;;;   GET   /api/history/<id>?limit=N   the messages of one
 ;;;;   POST  /api/session                a new conversation: endpoint_id, model
 ;;;;   PATCH /api/session/<id>           another model for it: model, endpoint_id, endpoint_url
-;;;;   POST  /api/chat_stream            a question: session, mode=chat, message; the
-;;;;                                     answer is server-sent events (see the parser)
+;;;;                                     (not empty: FastAPI takes an empty field as missing)
+;;;;   POST  /api/chat_stream            a question: session, mode=chat, message, and the
+;;;;                                     model it is for (selected_model,
+;;;;                                     selected_endpoint_id, as the web page sends);
+;;;;                                     the answer is server-sent events (see the parser)
 ;;;;   POST  /api/chat/stop/<id>         stops an answer, with the header X-Odysseus-Run-Id
 ;;;; The token goes as "Authorization: Bearer ody_..." from a header file that
 ;;;; only this user can read (curl -H @file), never on a command line.  The
@@ -182,7 +185,8 @@ token.  Safe in any thread."
                                                 (url (bonk/ai-odysseus-url)))
   "Asks the instance METHOD PATH (with FIELDS, an alist sent as a form) and
 waits.  Returns the HTTP status (0 if nothing answered), the body parsed as
-JSON (or NIL), the body as text, and curl's exit code."
+JSON (or NIL), the body as text (for a redirect, which is not followed, where
+it points), and curl's exit code."
   (let* ((marker "bonk-ai-http-status:")
          (arguments (append (bonk/ai-odysseus-curl-base timeout)
                             (unless (string= method "GET") (list "-X" method))
@@ -190,7 +194,7 @@ JSON (or NIL), the body as text, and curl's exit code."
                                   :append (list "-H" (format nil "~A: ~A" name value)))
                             (loop :for (name . value) :in fields
                                   :append (list "--data-urlencode" (format nil "~A=~A" name value)))
-                            (list "-w" (format nil "\\n~A%{http_code}" marker)
+                            (list "-w" (format nil "\\n~A%{http_code} %{redirect_url}" marker)
                                   (concatenate 'string url path)))))
     (multiple-value-bind (output error-output code)
         (uiop:run-program (cons *bonk-ai-curl* arguments)
@@ -201,8 +205,13 @@ JSON (or NIL), the body as text, and curl's exit code."
              (body (if cut (subseq output 0 (max 0 (1- cut))) output))
              (status (or (and cut (parse-integer output :start (+ cut (length marker))
                                                         :junk-allowed t))
-                         0)))
-        (values status (ignore-errors (yason:parse body)) body code)))))
+                         0))
+             (location (and cut (string-trim '(#\space #\newline)
+                                             (subseq output (min (length output)
+                                                                 (+ cut (length marker) 4)))))))
+        (if (and (<= 300 status 399))
+            (values status nil (format nil "a redirect to ~A" (if (plusp (length location)) location "?")) code)
+            (values status (ignore-errors (yason:parse body)) body code))))))
 
 (defun bonk/ai-odysseus-error-text (json &optional text)
   "What an error answer of Odysseus says: its error, detail or message field."
@@ -225,6 +234,11 @@ JSON (or NIL), the body as text, and curl's exit code."
            (format nil "the instance needs a token (HTTP 401~@[: ~A~]): M-x bonk-ai-odysseus-setup" said))
           ((eql status 403)
            (format nil "not allowed (HTTP 403~@[: ~A~]); the token needs the chat scope" said))
+          ((and status (<= 300 status 399))
+           ;; Odysseus answers /api/ paths with 401, not with a redirect to its
+           ;; login page: a redirect means the address is not the right one.
+           (format nil "HTTP ~D, ~A, not followed: is the address right? (M-x bonk-ai-odysseus-setup)"
+                   status (bonk/ai-mask (or said "a redirect"))))
           (t (format nil "HTTP ~D~@[: ~A~]" status said)))))
 
 (defun bonk/ai-odysseus-token-present-p ()
@@ -246,6 +260,7 @@ the host out (where the line already names it)."
 ;;;   :id           its id, as the endpoint serves it
 ;;;   :endpoint-id  the endpoint of Odysseus that serves it
 ;;;   :endpoint     the name of that endpoint
+;;;   :url          the address Odysseus uses to reach it (sent back on a model change)
 ;;;   :name         what the pickers and the list show
 ;;;   :key          for the list of models: "ody-model:<endpoint>/<id>"
 (defun bonk/ai-odysseus-parse-models (json)
@@ -257,7 +272,8 @@ the host out (where the line already names it)."
                  (member (gethash "model_type" item) '(nil "llm" "chat") :test #'equal)
                  (not (eq t (gethash "offline" item))))
         (let ((endpoint-id (bonk/ai-string (gethash "endpoint_id" item)))
-              (endpoint (or (bonk/ai-string (gethash "endpoint_name" item)) "")))
+              (endpoint (or (bonk/ai-string (gethash "endpoint_name" item)) ""))
+              (url (bonk/ai-string (gethash "url" item))))
           (when endpoint-id
             (flet ((add (ids displays)
                      (let ((ids (if (listp ids) ids (coerce ids 'list)))
@@ -267,7 +283,7 @@ the host out (where the line already names it)."
                              :when (bonk/ai-string id)
                                :do (let ((display (or (bonk/ai-string (nth i displays)) id)))
                                      (push (list :odysseus t :id id :endpoint-id endpoint-id
-                                                 :endpoint endpoint :name display
+                                                 :endpoint endpoint :name display :url url
                                                  :key (format nil "ody-model:~A/~A" endpoint-id id))
                                            models))))))
               (add (gethash "models" item) (gethash "models_display" item))
@@ -310,9 +326,10 @@ its conversations too.  Returns a plist: :state, :text and, if read, :models
 and :conversations."
   (handler-case
       (multiple-value-bind (status json text code) (bonk/ai-odysseus-call "GET" "/api/health" :url url)
-        (declare (ignore text))
         (cond ((zerop status)
                (list :state :down :text (bonk/ai-odysseus-curl-problem code nil)))
+              ((<= 300 status 399)
+               (list :state :odd :text (bonk/ai-odysseus-http-problem status json text)))
               ((not (and (eql status 200) (equal (bonk/ai-json-get json "status") "healthy")))
                (list :state :odd
                      :text (format nil "answers, but not like Odysseus (/api/health: HTTP ~D)" status)))
@@ -471,10 +488,13 @@ there, (ENDPOINT-ID . ID).  Returns (T ID) or (NIL REASON)."
                (list t remote))
               (t
                (multiple-value-bind (status json text code)
+                   ;; endpoint_url must not be empty (FastAPI would take it as
+                                   ;; missing and skip the change, answering 200 anyway); with
+                                   ;; an endpoint_id the instance puts the right one itself.
                    (bonk/ai-odysseus-call "PATCH" (format nil "/api/session/~A" remote)
                                           :fields (list (cons "model" (cdr wanted))
                                                         (cons "endpoint_id" (car wanted))
-                                                        (cons "endpoint_url" ""))
+                                                        (cons "endpoint_url" (or (getf model :url) "-")))
                                           :timeout (* 4 *bonk-ai-odysseus-timeout*))
                  (cond ((zerop status) (list nil (bonk/ai-odysseus-curl-problem code)))
                        ((eql status 200) (list t remote))
@@ -508,6 +528,11 @@ there, (ENDPOINT-ID . ID).  Returns (T ID) or (NIL REASON)."
                   (list "-N" "-i"
                         "--data-urlencode" (format nil "session=~A" (bonk/ai-chat-remote chat))
                         "--data-urlencode" "mode=chat"
+                        ;; The model this message is for: the instance moves the
+                        ;; conversation to it if it had another one.
+                        "--data-urlencode" (format nil "selected_model=~A" (getf (bonk/ai-chat-model chat) :id))
+                        "--data-urlencode" (format nil "selected_endpoint_id=~A"
+                                                   (getf (bonk/ai-chat-model chat) :endpoint-id))
                         "--data-urlencode" "message@-"
                         (format nil "~A/api/chat_stream" (bonk/ai-odysseus-url))))
           text))
@@ -522,11 +547,14 @@ there, (ENDPOINT-ID . ID).  Returns (T ID) or (NIL REASON)."
   ;;   event: error  +  data: {"status": N, "error" or "text": "..."}
   ;;   data: [DONE]
   ;; Anything else (turn_mode, model_info, message_saved, ...) is skipped.
-  (let ((headers t) (status nil) (error-next nil) (done nil) (failed nil)
+  (let ((headers t) (status nil) (error-next nil) (done nil) (failed nil) (location nil)
         (body (make-string-output-stream)))
     (lambda (line)
       (cond ((eq line :eof)
-             (cond ((and status (<= 400 status))
+             (cond ((and status (<= 300 status 399))
+                    (list (cons :error (bonk/ai-odysseus-http-problem
+                                        status nil (format nil "a redirect to ~A" (or location "?"))))))
+                   ((and status (<= 400 status))
                     (let ((text (get-output-stream-string body)))
                       (list (cons :error (bonk/ai-odysseus-http-problem
                                           status (ignore-errors (yason:parse text)) text)))))
@@ -546,8 +574,11 @@ there, (ENDPOINT-ID . ID).  Returns (T ID) or (NIL REASON)."
                     '())
                    ((uiop:string-prefix-p "x-odysseus-run-id:" (string-downcase line))
                     (list (cons :run (string-trim " " (subseq line (1+ (position #\: line)))))))
+                   ((uiop:string-prefix-p "location:" (string-downcase line))
+                    (setf location (string-trim " " (subseq line (1+ (position #\: line)))))
+                    '())
                    (t '())))
-            ((and status (<= 400 status))
+            ((and status (<= 300 status))
              (write-line line body)
              '())
             ((uiop:string-prefix-p "event: error" line)

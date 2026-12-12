@@ -109,8 +109,8 @@
 ;;;; that does not answer is a dim line, never a wait.  The conversations live
 ;;;; on the instance: a chat sends only the new message.  The token goes to
 ;;;; curl from a header file only this user can read, never on a command line.
-;;;; Its API is undocumented for clients and was read from its code; all of it
-;;;; is in odysseus.lisp.  Nothing here starts or stops anything there.
+;;;; Its API is undocumented for clients: it was read from its code and checked
+;;;; against a real instance (version 1.0.3); all of it is in odysseus.lisp.  Nothing here starts or stops anything there.
 ;;;;
 ;;;; Written with Claude Code.  Licence: MIT (see LICENSE).
 

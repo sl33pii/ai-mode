@@ -88,7 +88,9 @@ late answers are dropped. Rules that follow:
   nothing is ever deleted or stopped on the instance except an answer with
   `C-c C-k`. Text from Claude sessions leaves the machine only after a form
   or prompt that says what and where.
-- Test Odysseus against a stub server on a free port, never a real instance.
+- Test Odysseus against a stub server on a free port (it imitates what a real
+  1.0.3 instance answers); a real instance only with its owner's go-ahead, with
+  short prompts, one at a time, deleting nothing.
 - Must keep working in the ncurses frontend (it is all text).
 - Linux only: terminals are matched to sessions through `/proc`.
 
