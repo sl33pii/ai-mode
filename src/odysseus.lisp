@@ -750,7 +750,7 @@ repository (`*bonk-ai-odysseus-directory*') and checks that it answers.  The
 environment variables LEM_AI_ODYSSEUS_URL and LEM_AI_ODYSSEUS_TOKEN win over
 what is saved here."
   (block setup
-  (let* ((text (prompt-for-string "Odysseus address (like http://192.168.1.50:7011): "
+  (let* ((text (prompt-for-string "Odysseus address (like http://odysseus.lan:7011): "
                                   :initial-value (or (bonk/ai-odysseus-url) "http://")))
          (url (bonk/ai-odysseus-clean-url text)))
     (unless (bonk/ai-http-url-p url)

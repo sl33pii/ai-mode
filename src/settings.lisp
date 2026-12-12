@@ -164,7 +164,7 @@ token (odysseus-token).  Outside any repository on purpose.")
 
 (defvar *bonk-ai-odysseus-url*
   (bonk/ai-odysseus-clean-url (uiop:getenv "LEM_AI_ODYSSEUS_URL"))
-  "The address of the Odysseus instance, like http://192.168.1.50:7011, or NIL
+  "The address of the Odysseus instance, like http://odysseus.lan:7011, or NIL
 to leave Odysseus off.  It starts from the environment variable
 LEM_AI_ODYSSEUS_URL; without it, from what `bonk-ai-odysseus-setup' saved.  An
 address copied from the browser (with /#/something at the end) is fine.")

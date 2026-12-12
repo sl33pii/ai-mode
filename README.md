@@ -84,7 +84,7 @@ The address isn't written anywhere in the code. Set it once, either in the envir
 an API URL:
 
 ```sh
-export LEM_AI_ODYSSEUS_URL=http://192.168.1.50:7011
+export LEM_AI_ODYSSEUS_URL=http://odysseus.lan:7011
 ```
 
 or with `M-x bonk-ai-odysseus-setup`, which asks for the address and the API token, saves them
@@ -130,7 +130,7 @@ And two ways to mix it with Claude Code:
 address, and the question prompt names the host.
 
 If you want the host hidden in a screenshot, the path masks work on it too:
-`LEM_AI_PATH_MASKS='192.168.1.50=odysseus.home'` (the address, not the port: pairs are split
+`LEM_AI_PATH_MASKS='odysseus.lan=my-server'` (the host, not the port: pairs are split
 at colons).
 
 Odysseus doesn't document an API for clients, so what ai-mode uses (`/api/health`,
