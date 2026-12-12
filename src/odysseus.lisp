@@ -717,6 +717,44 @@ messages are fetched and written in, and the next question goes on there."
          (bonk/ai-local-changed))))
     chat))
 
+;;; --- a chat from anywhere ------------------------------------------------------
+(define-command bonk-ai-odysseus-chat () ()
+  "Opens the Odysseus chat used last, or starts one with its default model
+(`*bonk-ai-odysseus-default-model*', or the first it offers) if none is
+active: what `bonk-ai-chat' is for the local models.  If the models of the
+instance are not known yet, they are asked for first, in the background."
+  (let ((url (bonk/ai-odysseus-url))
+        (chat (first (bonk/ai-active-chats nil :odysseus))))
+    (cond ((null url)
+           (message "AI: Odysseus has no address yet: M-x bonk-ai-odysseus-setup"))
+          (chat (bonk/ai-show-chat chat))
+          ((bonk/ai-odysseus-default-model)
+           (bonk/ai-show-chat (bonk/ai-launch-local (bonk/ai-odysseus-default-model))))
+          (t
+           (message "AI: asking Odysseus at ~A for its models…" (bonk/ai-odysseus-host))
+           (call-background-job
+            (lambda () (bonk/ai-odysseus-probe :list t :url url))
+            (lambda (answer)
+              ;; The address changed meanwhile: this answer is about another instance.
+              (when (equal url (bonk/ai-odysseus-url))
+                (setf *bonk-ai-odysseus-status*
+                      (list :state (getf answer :state) :text (getf answer :text)
+                            :time (get-universal-time)))
+                (when (member :models answer)
+                  (setf *bonk-ai-odysseus-models* (getf answer :models)
+                        *bonk-ai-odysseus-listed* (get-universal-time)))
+                (bonk/ai-local-changed)
+                (let ((model (bonk/ai-odysseus-default-model)))
+                  (cond ((null model)
+                         (message "AI: odysseus at ~A: ~A" (bonk/ai-odysseus-host)
+                                  (if (eq (getf answer :state) :up)
+                                      "it offers no model"
+                                      (getf answer :text))))
+                        ;; Opened meanwhile (the command run twice): that one.
+                        ((first (bonk/ai-active-chats nil :odysseus))
+                         (bonk/ai-show-chat (first (bonk/ai-active-chats nil :odysseus))))
+                        (t (bonk/ai-show-chat (bonk/ai-launch-local model))))))))))))
+
 ;;; --- setting it up -------------------------------------------------------------------
 (defun bonk/ai-odysseus-save (url token)
   "Saves URL and, if not NIL, TOKEN (:forget deletes the saved one) in

@@ -32,7 +32,8 @@
 ;;;; also C-c n (a Claude Code session from the last answer, through the form
 ;;;; of n) and C-c w (copy the last answer).  Anywhere: `bonk-ai-chat' opens
 ;;;; the local chat used last (or launches one), `bonk-ai-ask' asks a local
-;;;; model (or Odysseus) about the selection, and `bonk-ai-odysseus-setup'
+;;;; model (or Odysseus) about the selection, `bonk-ai-odysseus-chat' opens
+;;;; the Odysseus chat used last (or starts one), and `bonk-ai-odysseus-setup'
 ;;;; sets the address and token of Odysseus once.
 ;;;;
 ;;;; The code is in src/, one file per part, loaded in this order (the system
