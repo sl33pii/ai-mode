@@ -126,6 +126,9 @@ And two ways to mix it with Claude Code:
   Claude Code session from it, and `C-c w` copies it so you can paste it into a session that's
   already running. Nothing is sent to a running Claude Code session for you.
 
+Anywhere in Lem, `bonk-ai-odysseus-chat` opens the Odysseus chat I used last, or starts one with
+its default model: the same thing `bonk-ai-chat` does for a local model.
+
 `bonk-ai-ask` also asks whether to use the local model or Odysseus, once Odysseus has an
 address, and the question prompt names the host.
 
@@ -210,6 +213,7 @@ and in `~/.config/lem/init.lisp`:
 (load "~/.local/share/lem/extensions/ai-mode/bonk-ai.lisp")
 (define-key *global-keymap* "C-c a" 'bonk-ai)        ; I use SPC a
 (define-key *global-keymap* "C-c m" 'bonk-ai-chat)   ; SPC m
+(define-key *global-keymap* "C-c o" 'bonk-ai-odysseus-chat)   ; SPC o, if you use Odysseus
 (setf *bonk-ai-model-path* '("~/models/"))
 ```
 
@@ -248,7 +252,7 @@ Variables in `src/settings.lisp`; set them after the `load`.
 | `*bonk-ai-odysseus-url*` | `LEM_AI_ODYSSEUS_URL`, or what the setup saved | the Odysseus instance; `nil` leaves it off |
 | `*bonk-ai-odysseus-token-file*` | `~/.local/share/lem/ai-mode/odysseus-token` | its API token, if it needs one (`LEM_AI_ODYSSEUS_TOKEN` wins) |
 | `*bonk-ai-odysseus-timeout*` | `3` | seconds it has to answer a check or accept a connection |
-| `*bonk-ai-odysseus-default-model*` | `nil` | the model id `O` and `bonk-ai-ask` start with (`nil`: the first) |
+| `*bonk-ai-odysseus-default-model*` | `nil` | the model id `bonk-ai-odysseus-chat`, `O` and `bonk-ai-ask` start with (`nil`: the first) |
 | `*bonk-ai-odysseus-context-messages*` | `8` | how many messages of a Claude session `O` sends by default |
 
 A model that isn't served by plain `llama-server` (a pack with its own launcher, a wrapper
