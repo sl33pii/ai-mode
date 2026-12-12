@@ -5,7 +5,8 @@
 ;;;;   :body    lines that can be paged with J/K; the end is shown
 ;;;;   :top     not NIL if the body is read from the top (a file)
 ;;;; The body is the screen of the session (screen.lisp) or, failing that, its
-;;;; last messages (transcript.lisp).
+;;;; last messages (transcript.lisp).  A conversation saved on Odysseus asks
+;;;; the instance for its messages (odysseus.lisp).
 
 (in-package :lem-user)
 
@@ -16,9 +17,10 @@ its rank in the order by state.  It only uses what the CLI says: `waiting' is
 the one waiting for an answer.  An unknown value is shown as is."
   (let ((status (getf session :status))
         (state (getf session :state)))
-    (cond ((getf session :local)
+    (cond ((or (getf session :local) (getf session :remote))
            (ecase (getf session :chat-status)
-             (:starting (values "loading" 'bonk-ai-busy-attribute 1))
+             (:starting (values (if (getf session :odysseus) "connect" "loading")
+                                'bonk-ai-busy-attribute 1))
              (:working (values "working" 'bonk-ai-busy-attribute 1))
              (:idle (cond ((getf session :failed) (values "failed" 'bonk-ai-error-attribute 2))
                           ((getf session :problem) (values "idle" 'bonk-ai-error-attribute 2))
@@ -41,6 +43,7 @@ the one waiting for an answer.  An unknown value is shown as is."
     (cond ((equal kind "interactive") "int")
           ((equal kind "background") "bg")
           ((equal kind "local") "loc")
+          ((equal kind "odysseus") "ody")
           (t (or kind "?")))))
 
 (defun bonk/ai-wrap-header (width lines)
@@ -160,19 +163,21 @@ NIL, the answer still coming in (PARTIAL).  NAME heads the model's lines."
         (list (cons (getf row :name) 'bonk-ai-title-attribute)
               (cons (format nil "~A~@[: ~A~]" word (getf row :problem))
                     (if (getf row :problem) 'bonk-ai-error-attribute attribute))
-              (format nil "local · ~A · open ~A · buffer ~A"
+              (format nil "~:[local~;odysseus~] · ~A · open ~A · buffer ~A"
+                      (getf row :odysseus)
                       (getf row :model-name)
                       (bonk/ai-age (- (bonk/ai-unix-now) (getf row :started)))
                       (getf row :buffer-name))
-              (format nil "server: ~A" (getf row :server))
+              (format nil "~:[server: ~;~]~A" (getf row :odysseus) (getf row :server))
               (and timings
-                   (format nil "last answer: ~D tokens in, ~D out at ~,1F tok/s"
-                           (first timings) (second timings) (third timings)))
+                   (format nil "last answer: ~A" (bonk/ai-timings-line timings)))
               (cons "── conversation " 'bonk-ai-dim-attribute)))
        :body (or (bonk/ai-conversation-lines (getf row :history) (getf row :partial)
                                              (getf row :model-name) width)
                  (list (cons (cond ((eq (getf row :chat-status) :stopped)
                                     "nothing said; Enter opens it, R wakes it up")
+                                   ((and (getf row :failed) (getf row :odysseus))
+                                    "nothing said: R tries to reach Odysseus again")
                                    ((getf row :failed)
                                     "nothing said: R tries to start its server again")
                                    (t "nothing said yet: Enter opens the chat"))
@@ -202,10 +207,49 @@ NIL, the answer still coming in (PARTIAL).  NAME heads the model's lines."
                          (cons "its server starts if it is not up." 'bonk-ai-dim-attribute)))
      :top t)))
 
+;;; --- Odysseus: its models and its saved conversations -------------------------------
+(defun bonk/ai-odysseus-model-plan (row width)
+  "The detail plan of a model of Odysseus."
+  (list
+   :header
+   (bonk/ai-wrap-header
+    width
+    (list (cons (getf row :name) 'bonk-ai-title-attribute)
+          (format nil "~A · endpoint ~A" (getf row :id) (getf row :endpoint))
+          (format nil "on the Odysseus host ~A" (getf row :host))
+          (cons "── " 'bonk-ai-dim-attribute)))
+   :body (list (cons "Enter starts a chat with it. The questions go to that host," 'bonk-ai-dim-attribute)
+               (cons "which keeps the conversation (a lists it here)." 'bonk-ai-dim-attribute))
+   :top t))
+
+(defun bonk/ai-odysseus-remote-plan (row width)
+  "The detail plan of a conversation saved on the Odysseus instance: its last
+messages, asked to the instance (at most every 30 s)."
+  (let* ((conversation (getf row :conversation))
+         (messages (handler-case (bonk/ai-odysseus-history (getf conversation :id))
+                     (error (condition) (bonk/ai-clean (princ-to-string condition))))))
+    (list
+     :header
+     (bonk/ai-wrap-header
+      width
+      (list (cons (getf row :name) 'bonk-ai-title-attribute)
+            (cons "saved on the Odysseus host: Enter continues it here" 'bonk-ai-dim-attribute)
+            (format nil "odysseus · ~A~@[ · ~D messages~]~@[ · last ~A ago~]"
+                    (getf row :model-name) (getf conversation :messages)
+                    (and (getf row :started) (bonk/ai-age (- (bonk/ai-unix-now) (getf row :started)))))
+            (format nil "Odysseus at ~A · conversation ~A" (getf row :host) (getf conversation :id))
+            (cons "── conversation " 'bonk-ai-dim-attribute)))
+     :body (if (stringp messages)
+               (list (cons messages 'bonk-ai-error-attribute))
+               (or (bonk/ai-conversation-lines messages nil (getf row :model-name) width)
+                   (list (cons "no messages" 'bonk-ai-dim-attribute)))))))
+
 (defun bonk/ai-safe-plan (row width)
   "The plan of ROW (session, definition or model); an error becomes a line of the plan."
   (handler-case
       (cond ((getf row :scope) (bonk/ai-definition-plan row width))
+            ((getf row :ody-model) (bonk/ai-odysseus-model-plan row width))
+            ((getf row :remote) (bonk/ai-odysseus-remote-plan row width))
             ((getf row :local) (bonk/ai-local-plan row width))
             ((getf row :file) (bonk/ai-model-plan row width))
             (t (bonk/ai-session-plan row width)))

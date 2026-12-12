@@ -137,6 +137,54 @@ chat with, or NIL for the first one found.")
 (defvar *bonk-ai-ask-max-chars* 12000
   "`bonk-ai-ask' asks before sending more text than this (about 3,000 tokens).")
 
+;;; --- Odysseus ------------------------------------------------------------------
+;;; An Odysseus instance (a self-hosted AI workspace, usually on another machine)
+;;; is a third kind of session.  Nothing about it is on until it has an address:
+;;; the environment variable, `bonk-ai-odysseus-setup' (which saves it in
+;;; `*bonk-ai-odysseus-directory*'), or a setf of `*bonk-ai-odysseus-url*'.
+(defun bonk/ai-odysseus-clean-url (text)
+  "TEXT as an address, the way it is copied from the browser: spaces, what
+comes after a # and the slashes at the end go; http:// is added if there is no
+scheme.  NIL if nothing is left."
+  (when (stringp text)
+    (let* ((text (string-trim '(#\space #\tab #\newline #\return) text))
+           (text (subseq text 0 (or (position #\# text) (length text))))
+           (text (string-right-trim "/" text)))
+      (cond ((string= text "") nil)
+            ((search "://" text) text)
+            (t (concatenate 'string "http://" text))))))
+
+(defvar *bonk-ai-odysseus-directory*
+  (merge-pathnames "lem/ai-mode/"
+                   (uiop:ensure-directory-pathname
+                    (or (uiop:getenv-absolute-directory "XDG_DATA_HOME")
+                        (merge-pathnames ".local/share/" (user-homedir-pathname)))))
+  "Where `bonk-ai-odysseus-setup' saves the address (odysseus-url) and the
+token (odysseus-token).  Outside any repository on purpose.")
+
+(defvar *bonk-ai-odysseus-url*
+  (bonk/ai-odysseus-clean-url (uiop:getenv "LEM_AI_ODYSSEUS_URL"))
+  "The address of the Odysseus instance, like http://192.168.1.50:7011, or NIL
+to leave Odysseus off.  It starts from the environment variable
+LEM_AI_ODYSSEUS_URL; without it, from what `bonk-ai-odysseus-setup' saved.  An
+address copied from the browser (with /#/something at the end) is fine.")
+
+(defvar *bonk-ai-odysseus-token-file*
+  (merge-pathnames "odysseus-token" *bonk-ai-odysseus-directory*)
+  "A file with the API token of the instance, if it needs one.  The
+environment variable LEM_AI_ODYSSEUS_TOKEN (the token itself) wins over it.
+The file must not be readable by other users.")
+
+(defvar *bonk-ai-odysseus-timeout* 3
+  "Seconds the instance has to answer a check (and to accept a connection).")
+
+(defvar *bonk-ai-odysseus-default-model* nil
+  "The model a new Odysseus chat starts with (`bonk-ai-ask', O in the panel):
+the id of one of its models, or NIL for the first one it lists.")
+
+(defvar *bonk-ai-odysseus-context-messages* 8
+  "How many of the last messages of a Claude Code session O sends to Odysseus.")
+
 (define-attribute bonk-ai-title-attribute
   (t :foreground :base0D :bold t))
 

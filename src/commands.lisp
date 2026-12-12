@@ -77,12 +77,15 @@ notices of the last action and of the local server."
   (setf *bonk-ai-notice* nil
         *bonk-ai-server-note* nil)
   (bonk/ai-refresh)
+  (bonk/ai-odysseus-refresh t)
   (message "AI: refreshing…"))
 
 (define-command bonk-ai-toggle-all () ()
   "Toggles between only the active sessions and all (finished ones too)."
   (setf *bonk-ai-all* (not *bonk-ai-all*))
-  (bonk/ai-refresh))
+  (bonk/ai-refresh)
+  ;; Odysseus' saved conversations are asked for only while all are shown.
+  (bonk/ai-odysseus-refresh *bonk-ai-all*))
 
 (define-command bonk-ai-cycle-sort () ()
   "Changes the order: state, age (newest first), name, project."
@@ -138,19 +141,34 @@ notices of the last action and of the local server."
 
 (define-command bonk-ai-enter () ()
   "In the definitions, opens the .md.  In the local models, launches a session
-with the model under the cursor (its server starts) and opens its chat.  In the
-sessions, enters the session: a local one opens its chat; a Claude Code one
+with the model under the cursor (its server starts) and opens its chat; on a
+model of Odysseus, a chat with it.  In the sessions, enters the session: a
+local or Odysseus one opens its chat; a conversation saved on Odysseus (shown
+with a) opens a chat that goes on with it; a Claude Code one
 jumps to its Lem terminal if it already has one; if it is a background
 session, opens `claude attach' in a new terminal; if it is interactive and
 lives in a terminal outside Lem, says so and opens nothing (opening it here
 would be a second copy of a live conversation)."
   (let* ((row (bonk/ai-current-row))
          (buffer (and row (not (getf row :scope)) (not (getf row :file)) (not (getf row :local))
+                      (not (getf row :ody-model)) (not (getf row :remote))
                       (bonk/ai-session-buffer row))))
     (cond ((null row)
            (message "AI: no row under the cursor"))
           ((getf row :scope)
            (find-file (getf row :key)))
+          ((getf row :ody-model)
+           (let ((model (find (getf row :key) *bonk-ai-odysseus-models*
+                              :key (lambda (model) (getf model :key)) :test #'equal)))
+             (if model
+                 (progn (bonk/ai-show-chat (bonk/ai-launch-local model))
+                        (message "AI: new chat with ~A on Odysseus (~A) · C-c C-c sends · run bonk-ai to come back"
+                                 (getf model :name) (bonk/ai-odysseus-host)))
+                 (message "AI: Odysseus no longer offers ~A" (getf row :name)))))
+          ((getf row :remote)
+           (bonk/ai-show-chat (bonk/ai-odysseus-continue row))
+           (message "AI: ~A, from Odysseus (~A) · C-c C-c sends · run bonk-ai to come back"
+                    (getf row :name) (bonk/ai-odysseus-host)))
           ((getf row :local)
            (let ((chat (getf row :chat)))
              (if (bonk/ai-chat-live-p chat)

@@ -91,10 +91,14 @@ is the end (moving)."
        ("Tab" . "sessions") ("q" . "quit") ("j/k" . "move") ("g/G" . "ends")
        ("J/K" . "page detail")))
     (:sessions
-     '(("Enter" . "enter") ("n" . "new") ("x" . "stop") ("d" . "remove")
-       ("R" . "respawn") ("m" . "model") ("/" . "filter") ("o" . "sort") ("a" . "all")
-       ("r" . "refresh") ("i" . "detail") ("Tab" . "agents") ("q" . "quit") ("j/k" . "move")
-       ("g/G" . "ends") ("J/K" . "page detail")))))
+     (append
+      '(("Enter" . "enter") ("n" . "new") ("x" . "stop") ("d" . "remove")
+        ("R" . "respawn") ("m" . "model"))
+      ;; Only with an Odysseus address: ask it about the Claude session.
+      (and (bonk/ai-odysseus-url) '(("O" . "ask odysseus")))
+      '(("/" . "filter") ("o" . "sort") ("a" . "all")
+        ("r" . "refresh") ("i" . "detail") ("Tab" . "agents") ("q" . "quit") ("j/k" . "move")
+        ("g/G" . "ends") ("J/K" . "page detail"))))))
 
 (defun bonk/ai-help-lines (width)
   "Lays the keys out in lines of WIDTH columns, four at most.  Each line is a

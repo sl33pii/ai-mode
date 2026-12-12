@@ -1,4 +1,4 @@
-# ai-mode: one panel for Claude Code sessions and local models, in Lem
+# ai-mode: one panel for Claude Code sessions, local models and Odysseus, in Lem
 
 I usually have a few [Claude Code](https://claude.com/claude-code) sessions running in the
 background and kept losing track of which one was done and which one was sitting there waiting
@@ -73,6 +73,71 @@ The server is handled for you:
 Anywhere in Lem, `bonk-ai-chat` opens the local chat I used last (or starts one with the default
 model), and `bonk-ai-ask` asks it about the selection, or the whole buffer, as a code block.
 
+## Odysseus
+
+I also run [Odysseus](https://github.com/odysseus-dev/odysseus), the self-hosted AI workspace,
+on another machine at home. ai-mode can talk to it as a third kind of session, `ody`, next to
+the Claude Code and local ones. It's off until you give it an address, and then nothing else
+in the panel changes.
+
+The address isn't written anywhere in the code. Set it once, either in the environment, like
+an API URL:
+
+```sh
+export LEM_AI_ODYSSEUS_URL=http://192.168.1.50:7011
+```
+
+or with `M-x bonk-ai-odysseus-setup`, which asks for the address and the API token, saves them
+in `~/.local/share/lem/ai-mode/` (the token file readable only by you) and checks that the
+instance answers. You can paste the address straight from the browser: anything after `#` and
+the trailing slash are dropped. If both are set, the environment variable wins.
+
+The token is only needed if your instance has authentication on (the default). An admin makes
+one in Odysseus's admin panel, under API tokens, with the `chat` scope (newer versions also let
+any user make their own under Settings → Account). The setup prompt
+shows it as you type, so if that bothers you, write it to
+`~/.local/share/lem/ai-mode/odysseus-token` yourself (`chmod 600`) or put it in
+`LEM_AI_ODYSSEUS_TOKEN`. It reaches `curl` through a header file only you can read, never on
+the command line, and it never shows up in the panel or in an error.
+
+What you get:
+
+- A line under the header saying whether the instance answers. It's checked in the background
+  while the panel is on screen; a host that's off is a dim line, and it never makes the panel
+  wait.
+- Its models in the third `Tab` view, under the local ones, with the host. `Enter` starts a
+  chat; `n` offers them after the local ones.
+- `ody` rows with the same states as a local chat. `Enter` opens the same chat buffer with the
+  same keys, and the answer streams in. Odysseus keeps the conversation, so only the new
+  message is sent. The line under an answer shows tokens and speed when Odysseus reports them
+  (marked as estimated when it had to guess).
+- `a` also lists the conversations saved on the instance, as stopped `ody` rows; `Enter` (or
+  `R`) carries on with one.
+- `x` ends a chat here, `d` closes it; neither deletes anything on the instance. An `ody` chat
+  and a local one can run at the same time: the one-server rule is about this machine's GPU.
+
+And two ways to mix it with Claude Code:
+
+- `O` on a Claude Code session asks Odysseus about it, for a second opinion. A form takes the
+  question, how many of the session's last messages go along and the model, and says how much
+  is sent and to which host before anything leaves this machine. The answer comes in a new
+  `ody` row.
+- In an `ody` chat, `C-c n` opens the `n` form with the last answer as the prompt, to start a
+  Claude Code session from it, and `C-c w` copies it so you can paste it into a session that's
+  already running. Nothing is sent to a running Claude Code session for you.
+
+`bonk-ai-ask` also asks whether to use the local model or Odysseus, once Odysseus has an
+address, and the question prompt names the host.
+
+If you want the host hidden in a screenshot, the path masks work on it too:
+`LEM_AI_PATH_MASKS='192.168.1.50=odysseus.home'` (the address, not the port: pairs are split
+at colons).
+
+Odysseus doesn't document an API for clients, so what ai-mode uses (`/api/health`,
+`/api/models`, `/api/session`, `/api/chat_stream`, `/api/sessions`, `/api/history`) was read
+from its code. All of it lives in `src/odysseus.lisp`, so if a version changes it, that's the
+one file to fix.
+
 ## Claude Code sessions
 
 | `a`: stopped sessions too | `Tab`: agent definitions |
@@ -110,16 +175,22 @@ and `s` starts it. Model and permission mode always have one selected: `default`
 | `d` | remove from the list | close it and forget the conversation |
 | `R` | respawn | wake it up, or retry its server |
 | `m` | reopen a copy with another model | move it to another local model |
+| `O` | ask Odysseus about it | |
+
+An Odysseus session takes the same keys as a local one: `Enter` opens its chat, `x` ends it,
+`d` closes it, `R` retries, `m` moves it to another model of the instance. On a conversation
+saved on the instance (shown with `a`), `Enter` and `R` carry on with it.
 
 | Key | |
 |---|---|
 | `/` `o` `a` | filter, change sort order, show stopped ones |
 | `i` `J` `K` | hide the detail, scroll it |
-| `Tab` | sessions → agent definitions → local models |
+| `Tab` | sessions → agent definitions → models (local, then Odysseus) |
 | `r` `q` | refresh (and look for models again), quit |
 
 In a chat: `C-c C-c` send, `C-c C-k` stop the answer, `C-c C-n` new conversation, `C-c m`
-another model, `C-c C-q` end the session.
+another model, `C-c C-q` end the session. In an Odysseus chat also `C-c n` (a Claude Code
+session from the last answer) and `C-c w` (copy the last answer).
 
 `x`, `d`, `R` and `m` only work on background Claude Code sessions (and local ones). `d` never
 forces anything: if `claude rm` refuses, you see why and that's it.
@@ -174,6 +245,11 @@ Variables in `src/settings.lisp`; set them after the `load`.
 | `*bonk-ai-server-log*` | `~/.cache/lem/ai-server.log` | where the servers' output goes |
 | `*bonk-ai-chat-max-tokens*` | `1024` | the longest answer |
 | `*bonk-ai-chat-system-prompt*`, `*bonk-ai-chat-temperature*` | `nil` | sent with every question if set |
+| `*bonk-ai-odysseus-url*` | `LEM_AI_ODYSSEUS_URL`, or what the setup saved | the Odysseus instance; `nil` leaves it off |
+| `*bonk-ai-odysseus-token-file*` | `~/.local/share/lem/ai-mode/odysseus-token` | its API token, if it needs one (`LEM_AI_ODYSSEUS_TOKEN` wins) |
+| `*bonk-ai-odysseus-timeout*` | `3` | seconds it has to answer a check or accept a connection |
+| `*bonk-ai-odysseus-default-model*` | `nil` | the model id `O` and `bonk-ai-ask` start with (`nil`: the first) |
+| `*bonk-ai-odysseus-context-messages*` | `8` | how many messages of a Claude session `O` sends by default |
 
 A model that isn't served by plain `llama-server` (a pack with its own launcher, a wrapper
 script) gets an entry; it's offered only if its file is in one of the folders:
@@ -212,6 +288,8 @@ what is drawn. The terminal you get with `Enter` is the real `claude`, so it isn
 - Local sessions live in this Lem: they aren't saved, and quitting Lem stops their server.
   The whole conversation is sent with each question; when it outgrows the server's context,
   the server says so in red and `C-c C-n` starts over.
+- Odysseus was tried against one real instance (version 1.0.3) and against a stand-in server
+  for the failure cases (host off, cut stream, bad token).
 - Tried on one Linux machine with one Claude Code version. Never on macOS or Windows.
 
 The screenshots are the real SDL2 Lem with real sessions: Claude Code ones started in a

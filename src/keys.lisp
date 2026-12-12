@@ -9,13 +9,16 @@
 ;; panel from a session.
 (pushnew 'bonk-ai lem-terminal/terminal-mode::*bypass-commands*)
 
-;; A chat with a local model.
+;; A chat (with a local model or with Odysseus).
 (let ((keymap *bonk-ai-chat-mode-keymap*))
   (define-key keymap "C-c C-c" 'bonk-ai-chat-send)
   (define-key keymap "C-c C-k" 'bonk-ai-chat-stop)
   (define-key keymap "C-c C-n" 'bonk-ai-chat-clear)
   (define-key keymap "C-c m" 'bonk-ai-chat-model)
-  (define-key keymap "C-c C-q" 'bonk-ai-chat-end))
+  (define-key keymap "C-c C-q" 'bonk-ai-chat-end)
+  ;; Only in an Odysseus chat: its last answer to Claude Code.
+  (define-key keymap "C-c n" 'bonk-ai-chat-to-claude)
+  (define-key keymap "C-c w" 'bonk-ai-chat-copy-answer))
 
 (let ((keymap *bonk-ai-mode-keymap*))
   (define-key keymap "j" 'bonk-ai-next)
@@ -38,6 +41,7 @@
   (define-key keymap "d" 'bonk-ai-remove)
   (define-key keymap "R" 'bonk-ai-respawn)
   (define-key keymap "m" 'bonk-ai-model)
+  (define-key keymap "O" 'bonk-ai-ask-odysseus)
   (define-key keymap "q" 'bonk-ai-quit))
 
 ;; The form of n and m.

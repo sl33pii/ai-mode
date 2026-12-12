@@ -5,11 +5,13 @@
 (in-package :lem-user)
 
 (defun bonk/ai-local-row (chat)
-  "The row of the local session CHAT: a copy of what the list and the detail
-show, so that the detail can be made in another thread."
+  "The row of the chat session CHAT (local or Odysseus): a copy of what the
+list and the detail show, so that the detail can be made in another thread."
+  (let ((odysseus (eq (bonk/ai-chat-backend chat) :odysseus)))
   (list :key (format nil "local-~D" (bonk/ai-chat-id chat))
         :local t
-        :kind "local"
+        :odysseus odysseus
+        :kind (if odysseus "odysseus" "local")
         :name (bonk/ai-chat-name chat)
         :model-name (bonk/ai-model-name chat)
         :started (bonk/ai-chat-started chat)
@@ -20,16 +22,23 @@ show, so that the detail can be made in another thread."
         :problem (bonk/ai-chat-problem chat)
         :failed (bonk/ai-chat-failed chat)
         :buffer-name (buffer-name (bonk/ai-chat-buffer chat))
-        :server (let ((server *bonk-ai-server*))
-                  (if (and server (string= (getf (bonk/ai-server-model server) :id)
-                                           (getf (bonk/ai-chat-model chat) :id)))
-                      (format nil "~A at ~A" (bonk/ai-server-summary) (bonk/ai-local-url))
-                      (format nil "not running~@[ (~A has the port)~]"
-                              (bonk/ai-server-model-name server))))
-        :chat chat))
+        :server (if odysseus
+                    (format nil "Odysseus at ~A~@[ · ~A~]~@[ · conversation ~A~]"
+                            (bonk/ai-odysseus-host)
+                            (let ((endpoint (getf (bonk/ai-chat-model chat) :endpoint)))
+                              (and (plusp (length endpoint)) (format nil "endpoint ~A" endpoint)))
+                            (bonk/ai-chat-remote chat))
+                    (let ((server *bonk-ai-server*))
+                      (if (and server (string= (getf (bonk/ai-server-model server) :id)
+                                               (getf (bonk/ai-chat-model chat) :id)))
+                          (format nil "~A at ~A" (bonk/ai-server-summary) (bonk/ai-local-url))
+                          (format nil "not running~@[ (~A has the port)~]"
+                                  (bonk/ai-server-model-name server)))))
+        :chat chat)))
 
 (defun bonk/ai-local-rows ()
-  "The rows of the local sessions; the ended ones only with a (all)."
+  "The rows of the chat sessions (local and Odysseus); the ended ones only with
+a (all)."
   (loop :for chat :in *bonk-ai-chats*
         :when (and (bonk/ai-chat-live-p chat)
                    (or *bonk-ai-all* (not (eq (bonk/ai-chat-status chat) :stopped))))
@@ -48,13 +57,27 @@ the port and :sessions, how many active sessions it has."
                       model))
             *bonk-ai-local-models-found*)))
 
+(defun bonk/ai-odysseus-model-rows ()
+  "The rows of the models of Odysseus, each with :sessions, how many active
+chats it has, and the host.  None if Odysseus has no address."
+  (when (bonk/ai-odysseus-url)
+    (let ((host (bonk/ai-odysseus-host)))
+      (mapcar (lambda (model)
+                (append (list :ody-model t
+                              :host host
+                              :sessions (count-if (lambda (chat) (bonk/ai-same-model-p model (bonk/ai-chat-model chat)))
+                                                  (bonk/ai-active-chats nil :odysseus)))
+                        model))
+              *bonk-ai-odysseus-models*))))
+
 (defun bonk/ai-rows ()
   "The rows of the current view, filtered and sorted."
   (let* ((view *bonk-ai-view*)
          (rows (ecase view
                  (:definitions (copy-list *bonk-ai-definitions*))
-                 (:models (bonk/ai-model-rows))
-                 (:sessions (append (copy-list *bonk-ai-claude-sessions*) (bonk/ai-local-rows)))))
+                 (:models (append (bonk/ai-model-rows) (bonk/ai-odysseus-model-rows)))
+                 (:sessions (append (copy-list *bonk-ai-claude-sessions*) (bonk/ai-local-rows)
+                                    (bonk/ai-odysseus-rows)))))
          (filter (and *bonk-ai-filter* (string-downcase *bonk-ai-filter*))))
     (when filter
       (setf rows
@@ -64,7 +87,8 @@ the port and :sessions, how many active sessions it has."
                        (string-downcase
                         (ecase view
                           (:definitions (format nil "~A ~A" (getf row :name) (getf row :scope)))
-                          (:models (format nil "~A ~A" (getf row :name) (getf row :file)))
+                          (:models (format nil "~A ~A" (getf row :name)
+                                           (or (getf row :file) (getf row :endpoint) "")))
                           (:sessions
                            (format nil "~A ~A ~A ~A ~A" (getf row :name) (getf row :cwd)
                                    (getf row :model-name)
@@ -114,12 +138,15 @@ a `»' after its kind (Enter jumps to it)."
                                    (bonk/ai-fit
                                     (format nil "~A~:[~;»~]" (bonk/ai-kind session)
                                             (and (not (getf session :local))
+                                                 (not (getf session :remote))
                                                  (bonk/ai-session-buffer session terminals)))
                                     4)))
       (when project-p
         (insert-string point (format nil "~A " (bonk/ai-fit
-                                                (if (getf session :local)
-                                                    (format nil "~A · local" (getf session :model-name))
+                                                (if (or (getf session :local) (getf session :remote))
+                                                    (format nil "~A · ~:[local~;odysseus~]"
+                                                            (getf session :model-name)
+                                                            (getf session :odysseus))
                                                     (bonk/ai-short-path (getf session :cwd)
                                                                         project-width))
                                                 project-width))
@@ -143,6 +170,18 @@ a `»' after its kind (Enter jumps to it)."
   (insert-string point (getf definition :scope) :attribute 'bonk-ai-dim-attribute)
   (insert-character point #\newline))
 
+(defun bonk/ai-insert-odysseus-model (point model width)
+  "One model of Odysseus: a dot if it has active chats, its name, the endpoint
+of Odysseus that serves it and how many active chats it has."
+  (let ((sessions (getf model :sessions)))
+    (insert-string point (if (plusp sessions) " ● " "   ")
+                   :attribute (if (plusp sessions) 'bonk-ai-busy-attribute 'bonk-ai-dim-attribute))
+    (insert-string point (format nil "~A " (bonk/ai-fit (getf model :name) (max 10 (min 30 (- width 40))))))
+    (insert-string point (format nil "~A~[~:;~:*  ~D session~:P~]"
+                                 (bonk/ai-fit (getf model :endpoint) 16) sessions)
+                   :attribute (if (plusp sessions) 'bonk-ai-busy-attribute 'bonk-ai-dim-attribute))
+    (insert-character point #\newline)))
+
 (defun bonk/ai-insert-model (point model width)
   "One local model: a dot if it is being served, its name, its size and, if
 any, how many active sessions it has."
@@ -165,8 +204,10 @@ any, how many active sessions it has."
      (format nil " AI · agent definitions · ~D~@[ · filter: ~A~]"
              (length rows) *bonk-ai-filter*))
     (:models
-     (format nil " AI · local models · ~D~@[ · filter: ~A~] · in ~{~A~^:~}"
-             (length rows) *bonk-ai-filter*
+     (format nil " AI · local models · ~D~@[ · Odysseus: ~D~]~@[ · filter: ~A~] · in ~{~A~^:~}"
+             (count-if-not (lambda (row) (getf row :ody-model)) rows)
+             (and (bonk/ai-odysseus-url) (count-if (lambda (row) (getf row :ody-model)) rows))
+             *bonk-ai-filter*
              (mapcar (lambda (path) (bonk/ai-short-path (namestring path) 200))
                      *bonk-ai-model-path*)))
     (t
@@ -212,16 +253,39 @@ by its line number); if the row is gone, on the nearest one."
         (dolist (line (bonk/ai-wrap (format nil "local: ~A" (bonk/ai-mask *bonk-ai-server-note*))
                                     (- width 2)))
           (bonk/ai-insert-line point (cons (format nil " ~A" line) 'bonk-ai-dim-attribute))))
+      ;; Whether the Odysseus instance answers: only if it has an address.
+      (when (and (bonk/ai-odysseus-url) (not (eq *bonk-ai-view* :definitions)))
+        (multiple-value-bind (text attribute) (bonk/ai-odysseus-status-text)
+          (dolist (line (bonk/ai-wrap text (- width 2)))
+            (bonk/ai-insert-line point (cons (format nil " ~A" line) attribute)))))
       (cond ((eq *bonk-ai-view* :models)
-             (when (null rows)
-               (bonk/ai-insert-line
-                point (cons (format nil "   (no .gguf in ~{~A~^:~})"
-                                    (mapcar (lambda (path) (bonk/ai-short-path (namestring path) 200))
-                                            *bonk-ai-model-path*))
-                            'bonk-ai-dim-attribute)))
-             (dolist (row rows)
-               (push (cons (line-number-at-point point) row) selectable)
-               (bonk/ai-insert-model point row width)))
+             (let ((local (remove-if (lambda (row) (getf row :ody-model)) rows))
+                   (odysseus (remove-if-not (lambda (row) (getf row :ody-model)) rows)))
+               (when (null local)
+                 (bonk/ai-insert-line
+                  point (cons (format nil "   (no .gguf in ~{~A~^:~})"
+                                      (mapcar (lambda (path) (bonk/ai-short-path (namestring path) 200))
+                                              *bonk-ai-model-path*))
+                              'bonk-ai-dim-attribute)))
+               (dolist (row local)
+                 (push (cons (line-number-at-point point) row) selectable)
+                 (bonk/ai-insert-model point row width))
+               ;; Those of Odysseus under their own title, with the host.
+               (when (bonk/ai-odysseus-url)
+                 (insert-character point #\newline)
+                 (bonk/ai-insert-line
+                  point (cons (format nil " Odysseus · ~A" (bonk/ai-odysseus-host)) 'bonk-ai-title-attribute))
+                 (when (null odysseus)
+                   (bonk/ai-insert-line
+                    point (cons (format nil "   (~:[no model passes the filter~;~A~])"
+                                        (null *bonk-ai-filter*)
+                                        (if (eq :up (getf *bonk-ai-odysseus-status* :state))
+                                            "it offers no chat model"
+                                            "no models: it does not answer, or not yet"))
+                                'bonk-ai-dim-attribute)))
+                 (dolist (row odysseus)
+                   (push (cons (line-number-at-point point) row) selectable)
+                   (bonk/ai-insert-odysseus-model point row width)))))
             ((eq *bonk-ai-view* :definitions)
              (when (null rows)
                (bonk/ai-insert-line

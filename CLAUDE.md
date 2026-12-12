@@ -2,10 +2,11 @@
 
 Lem extension (Common Lisp), formerly claude-mode: one panel listing every AI
 session, with the screen or last messages of the one under the cursor and a key
-for each action. Two kinds of session: Claude Code ones (attach, new, stop,
-remove, respawn, copy with another model; not a chat inside the editor) and
-local ones, chat buffers with a model served on this machine. Think htop for AI
-sessions.
+for each action. Three kinds of session: Claude Code ones (attach, new, stop,
+remove, respawn, copy with another model; not a chat inside the editor), local
+ones, chat buffers with a model served on this machine, and Odysseus ones, chat
+buffers with an Odysseus instance on another machine (only once it has an
+address). Think htop for AI sessions.
 
 ## Layout
 
@@ -15,7 +16,8 @@ internal symbol it relies on); read it first and keep it current.
 
 `ai-mode.asd` loads `src/` in order (`:serial t`): settings, state, text,
 sessions, screen, transcript, local-models, plan, windows, terminals,
-local-server, local-chat, list, detail, refresh, commands, form, actions, keys.
+local-server, local-chat, odysseus, list, detail, refresh, commands, form,
+actions, keys.
 Names are prefixed `bonk-ai` / `bonk/ai-` (the author's config prefix); things
 only about the Claude CLI say `claude` in the name (`*bonk-ai-claude-program*`).
 Lem's `define-command` makes a class with the command's name, so a `defstruct`
@@ -52,6 +54,9 @@ late answers are dropped. Rules that follow:
 - The local server (`local-server.lisp`) is editor-thread state; curl probes,
   waiting for the model to load and killing the process tree run in threads and
   come back with `send-event`.
+- Odysseus (`odysseus.lisp`): its check runs in its own background job, never
+  inside the refresh of the list, so a host that is off cannot hold it back.
+  Its state is editor-thread state; the requests that wait run in jobs.
 
 ## Things to keep in mind
 
@@ -70,6 +75,22 @@ late answers are dropped. Rules that follow:
   refused while the current one is in use; a server not started from Lem is
   used but never stopped. Test against a stub server on another port, never on
   a port a real model may be using.
+- A chat has a backend (`:local` or `:odysseus`): generic functions in
+  `local-chat.lisp` (`bonk/ai-backend-…`) with the `:local` methods there and
+  the `:odysseus` ones in `odysseus.lisp`. Everything that depends on the API
+  of Odysseus stays in `odysseus.lisp`: it was read from its code, not from
+  docs, and may need correcting against a real instance.
+- Odysseus rules: off (nothing changes anywhere) while
+  `*bonk-ai-odysseus-url*` is NIL; the address and token are never written in
+  the repo; the token reaches curl through a 600 header file (`-H @file`),
+  never argv, and appears in no buffer or message; no redirects; the one
+  server at a time rule is for this machine's GPU and does not apply to it;
+  nothing is ever deleted or stopped on the instance except an answer with
+  `C-c C-k`. Text from Claude sessions leaves the machine only after a form
+  or prompt that says what and where.
+- Test Odysseus against a stub server on a free port (it imitates what a real
+  1.0.3 instance answers); a real instance only with its owner's go-ahead, with
+  short prompts, one at a time, deleting nothing.
 - Must keep working in the ncurses frontend (it is all text).
 - Linux only: terminals are matched to sessions through `/proc`.
 

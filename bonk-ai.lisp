@@ -2,7 +2,8 @@
 ;;;;
 ;;;; ai-mode: one panel for the AI sessions, in the style of htop or lazydocker.
 ;;;; On the left the list of sessions: Claude Code ones (interactive and
-;;;; background) and chats with local models; on the right the latest output
+;;;; background), chats with local models and, if it has an address, chats
+;;;; with an Odysseus instance on another machine; on the right the latest output
 ;;;; of the session under the cursor; at the bottom the key bar.  It refreshes
 ;;;; by itself while it is on screen.
 ;;;;
@@ -15,18 +16,24 @@
 ;;;;   j k g G   move               /   filter         o   change the sort order
 ;;;;   a         active / all       r   refresh        i   hide or show the detail
 ;;;;   J K       page the detail    q   quit
-;;;;   Tab       sessions -> agent definitions -> local models
-;;;;   Enter     enter the session (a Claude terminal or a local chat), open
-;;;;             the .md, or launch a chat with the local model
+;;;;   Tab       sessions -> agent definitions -> models (local, then Odysseus)
+;;;;   Enter     enter the session (a Claude terminal or a chat), open the
+;;;;             .md, or launch a chat with the model; on a conversation
+;;;;             saved on Odysseus (shown with a), go on with it
 ;;;;   n         new session: a form with folder, prompt, model and permission
-;;;;             mode; the models are the Claude ones and the local ones
+;;;;             mode; the models are the Claude ones, the local ones and
+;;;;             those of Odysseus
 ;;;;   x         stop (end)   d   remove (close)          R   respawn (wake up)
-;;;;   m         another model: a copy for Claude, the same chat for a local one
+;;;;   m         another model: a copy for Claude, the same chat for the others
+;;;;   O         ask Odysseus about the Claude Code session under the cursor
 ;;;;
-;;;; In a local chat: C-c C-c send, C-c C-k stop the answer, C-c C-n new
-;;;; conversation, C-c m model, C-c C-q end the session.  Anywhere:
-;;;; `bonk-ai-chat' opens the local chat used last (or launches one) and
-;;;; `bonk-ai-ask' asks a local model about the selection.
+;;;; In a chat: C-c C-c send, C-c C-k stop the answer, C-c C-n new
+;;;; conversation, C-c m model, C-c C-q end the session; in an Odysseus chat
+;;;; also C-c n (a Claude Code session from the last answer, through the form
+;;;; of n) and C-c w (copy the last answer).  Anywhere: `bonk-ai-chat' opens
+;;;; the local chat used last (or launches one), `bonk-ai-ask' asks a local
+;;;; model (or Odysseus) about the selection, and `bonk-ai-odysseus-setup'
+;;;; sets the address and token of Odysseus once.
 ;;;;
 ;;;; The code is in src/, one file per part, loaded in this order (the system
 ;;;; is ai-mode.asd):
@@ -44,13 +51,18 @@
 ;;;;   terminals.lisp     sessions that live in a Lem terminal; opening one
 ;;;;   local-server.lisp  the local server: started on demand, stopped when no
 ;;;;                      active session uses its model
-;;;;   local-chat.lisp    sessions with a local model: the chat buffers
+;;;;   local-chat.lisp    the chat buffers, and their backends: what a local
+;;;;                      model needs (the methods of :local)
+;;;;   odysseus.lisp      everything that depends on the API of Odysseus: its
+;;;;                      address and token, the check, its models and
+;;;;                      conversations, and the methods of :odysseus
 ;;;;   list.lisp          painting the list
 ;;;;   detail.lisp        painting the detail
 ;;;;   refresh.lisp       the refresh, the timers and the hooks
 ;;;;   commands.lisp      open, quit, move, filter, sort, enter
 ;;;;   form.lisp          the form n and m open in place of the list
-;;;;   actions.lisp       new, stop, remove, respawn, model
+;;;;   actions.lisp       new, stop, remove, respawn, model; O and the way
+;;;;                      back from an Odysseus chat to Claude Code
 ;;;;   keys.lisp          the keymaps
 ;;;;
 ;;;; How it works: a timer fires every `*bonk-ai-interval*' ms and checks
@@ -89,6 +101,16 @@
 ;;;; (the .jsonl conversations and subagents/*.meta.json), read defensively.
 ;;;; For local models: curl, and a server with llama-server's /health,
 ;;;; /v1/models and /v1/chat/completions (streamed, with its "timings").
+;;;;
+;;;; Odysseus: off until it has an address (LEM_AI_ODYSSEUS_URL, or what
+;;;; `bonk-ai-odysseus-setup' saved under ~/.local/share/lem/ai-mode/).  Each
+;;;; refresh starts, in a thread of its own, a check of /api/health; every 30 s
+;;;; (or with r) also its models, which says whether the token is good.  A host
+;;;; that does not answer is a dim line, never a wait.  The conversations live
+;;;; on the instance: a chat sends only the new message.  The token goes to
+;;;; curl from a header file only this user can read, never on a command line.
+;;;; Its API is undocumented for clients: it was read from its code and checked
+;;;; against a real instance (version 1.0.3); all of it is in odysseus.lisp.  Nothing here starts or stops anything there.
 ;;;;
 ;;;; Written with Claude Code.  Licence: MIT (see LICENSE).
 
