@@ -1,10 +1,16 @@
 ;;;; local-chat.lisp
 ;;;;
-;;;; Sessions with a local model: each one is a chat buffer.  The conversation
-;;;; reads top to bottom; you type under the last "You" heading, C-c C-c sends,
-;;;; and the answer streams in under it.  It talks to the local server
-;;;; (local-server.lisp) through its OpenAI-compatible /v1/chat/completions,
-;;;; with curl.
+;;;; Chat sessions: each one is a chat buffer.  The conversation reads top to
+;;;; bottom; you type under the last "You" heading, C-c C-c sends, and the
+;;;; answer streams in under it, through curl.
+;;;;
+;;;; Who answers is the BACKEND of the session: :local, a model of this machine
+;;;; behind the local server (local-server.lisp) and its OpenAI-compatible
+;;;; /v1/chat/completions; or :odysseus, an Odysseus instance (odysseus.lisp).
+;;;; A backend says where it is, how a question becomes a curl command, how a
+;;;; line of the stream is read, what a failure means, what has to be ready
+;;;; before asking, and whether it has a server of this machine to manage.  The
+;;;; methods of :local are here; those of :odysseus, in odysseus.lisp.
 ;;;;
 ;;;; A session is active from the moment it is launched until it is ended
 ;;;; (x in the list, C-c C-q here) or its buffer is closed; waiting for you
@@ -16,8 +22,10 @@
 
 (defstruct (bonk-ai-local-session (:conc-name bonk/ai-chat-))
   id
+  (backend :local) ; who answers: :local or :odysseus
   name             ; what the list shows: "chat 3", then the first question
-  model            ; the model it talks to (a plist of local-models.lisp)
+  model            ; the model it talks to (a plist of local-models.lisp, or of
+                   ; odysseus.lisp)
   buffer
   (history '())    ; the conversation: (ROLE . TEXT), oldest first
   input            ; a point at the start of the next question
@@ -28,10 +36,14 @@
   partial          ; the answer coming in, so far (for the detail), or NIL
   timings          ; of the last answer: (TOKENS-IN TOKENS-OUT TOKENS-PER-SECOND)
   problem          ; the last thing that went wrong, a string, or NIL
-  failed)          ; T if its server could not be had (R tries again)
+  failed           ; T if its server could not be had (R tries again)
+  named            ; T if NAME was given, not to be taken from the first question
+  remote           ; Odysseus: the id of the conversation on the instance, or NIL
+  remote-model     ; Odysseus: the model that conversation has there
+  run)             ; Odysseus: the id of the answer coming in (to stop it)
 
 (defvar *bonk-ai-chats* '()
-  "Every local session whose buffer is open, newest first.")
+  "Every chat session whose buffer is open (local and Odysseus), newest first.")
 
 (defvar *bonk-ai-chat-count* 0)
 
@@ -48,10 +60,12 @@
 (defun bonk/ai-chat-live-p (chat)
   (bonk/ai-live-buffer (bonk/ai-chat-buffer chat)))
 
-(defun bonk/ai-active-chats (&optional id)
-  "The active sessions (open and not ended); with ID, only those of that model."
+(defun bonk/ai-active-chats (&optional id (backend :local))
+  "The active sessions (open and not ended) of BACKEND (:local by default: the
+ones that keep the local server up); with ID, only those of that model."
   (remove-if-not (lambda (chat)
                    (and (bonk/ai-chat-live-p chat)
+                        (eq backend (bonk/ai-chat-backend chat))
                         (not (eq (bonk/ai-chat-status chat) :stopped))
                         (or (null id) (string= id (getf (bonk/ai-chat-model chat) :id)))))
                  *bonk-ai-chats*))
@@ -62,6 +76,45 @@
 
 (defun bonk/ai-model-name (chat)
   (getf (bonk/ai-chat-model chat) :name))
+
+;;; --- backends --------------------------------------------------------------
+(defgeneric bonk/ai-backend-describe (backend)
+  (:documentation "Where BACKEND answers from, in a few words for the chat and the detail."))
+
+(defgeneric bonk/ai-backend-server-p (backend)
+  (:documentation "Does BACKEND have a server of this machine to start and stop?"))
+
+(defgeneric bonk/ai-backend-connect (backend chat then)
+  (:documentation "Gets BACKEND ready for CHAT and then calls THEN, in the
+editor thread, with T, or with NIL and the reason as a sentence."))
+
+(defgeneric bonk/ai-backend-request (backend chat text)
+  (:documentation "The curl command that asks TEXT in CHAT: the arguments after
+the program, and what goes to its standard input.  Two values."))
+
+(defgeneric bonk/ai-backend-parser (backend)
+  (:documentation "A function that reads one line of the answer (or :eof at
+the end) and returns a list of events: (:delta . TEXT), (:timings . (IN OUT
+TOKENS-PER-SECOND ESTIMATED)), (:error . LINE), (:other . LINE), (:run . ID)."))
+
+(defgeneric bonk/ai-backend-explain (backend text status)
+  (:documentation "One line on a failed answer: TEXT is what curl, the server
+and the parser said; STATUS is the exit code of curl."))
+
+(defgeneric bonk/ai-backend-cancel (backend chat)
+  (:documentation "What else stopping an answer of CHAT needs, besides ending its curl.")
+  (:method (backend chat) (declare (ignore backend chat)) nil))
+
+(defgeneric bonk/ai-backend-models (backend)
+  (:documentation "The models a session of BACKEND can move to."))
+
+(defmethod bonk/ai-backend-describe ((backend (eql :local)))
+  (format nil "on this machine (~A)" (bonk/ai-local-url)))
+
+(defmethod bonk/ai-backend-server-p ((backend (eql :local))) t)
+
+(defmethod bonk/ai-backend-models ((backend (eql :local)))
+  (bonk/ai-local-models t))
 
 ;;; --- the buffer ----------------------------------------------------------------
 (defun bonk/ai-chat-insert (point text &optional attribute)
@@ -88,15 +141,20 @@
   (let ((buffer (bonk/ai-chat-buffer chat)))
     (setf (bonk/ai-chat-history chat) '()
           (bonk/ai-chat-timings chat) nil
-          (bonk/ai-chat-problem chat) nil)
+          (bonk/ai-chat-problem chat) nil
+          ;; Odysseus keeps the conversation: a new one is started there.
+          (bonk/ai-chat-remote chat) nil
+          (bonk/ai-chat-remote-model chat) nil)
     (setf (buffer-read-only-p buffer) nil)
     (let ((*inhibit-read-only* t))
       (erase-buffer buffer))
     (with-point ((point (buffer-end-point buffer) :left-inserting))
       (bonk/ai-chat-insert
        point
-       (format nil "Chat with ~A, on this machine (~A)~%C-c C-c send   C-c C-k stop the answer   C-c C-n new conversation   C-c m model   C-c C-q end the session~%~%"
-               (bonk/ai-model-name chat) (bonk/ai-local-url))
+       (format nil "Chat with ~A, ~A~%C-c C-c send   C-c C-k stop the answer   C-c C-n new conversation   C-c m model   C-c C-q end the session~%~@[~A~%~]~%"
+               (bonk/ai-model-name chat) (bonk/ai-backend-describe (bonk/ai-chat-backend chat))
+               (and (eq (bonk/ai-chat-backend chat) :odysseus)
+                    "C-c n a Claude Code session from the last answer   C-c w copy the last answer"))
        'bonk-ai-dim-attribute)
       (bonk/ai-chat-heading point "You" 'bonk-ai-title-attribute)
       (bonk/ai-chat-seal chat point))
@@ -118,15 +176,21 @@
     (bonk/ai-chat-cancel chat)
     (setf (bonk/ai-chat-status chat) :stopped
           *bonk-ai-chats* (remove chat *bonk-ai-chats*))
-    (bonk/ai-release-server)
+    (when (bonk/ai-backend-server-p (bonk/ai-chat-backend chat))
+      (bonk/ai-release-server))
     (bonk/ai-local-changed)))
+
+(defun bonk/ai-model-backend (model)
+  "The backend that serves MODEL."
+  (if (getf model :odysseus) :odysseus :local))
 
 (defun bonk/ai-new-chat (model)
   "A new session with MODEL: its buffer, not shown yet, and not connected yet."
   (let* ((id (incf *bonk-ai-chat-count*))
          (buffer (make-buffer (format nil "*ai: chat ~D*" id)))
          (chat (make-bonk-ai-local-session :id id :name (format nil "chat ~D" id) :model model
-                                  :buffer buffer :started (bonk/ai-unix-now))))
+                                           :backend (bonk/ai-model-backend model)
+                                           :buffer buffer :started (bonk/ai-unix-now))))
     (change-buffer-mode buffer 'bonk-ai-chat-mode)
     (setf (buffer-value buffer 'bonk-ai-chat) chat)
     (add-hook (variable-value 'kill-buffer-hook :buffer buffer) 'bonk/ai-chat-killed)
@@ -135,15 +199,20 @@
     chat))
 
 ;;; --- the server of a session -----------------------------------------------------
+(defmethod bonk/ai-backend-connect ((backend (eql :local)) chat then)
+  (bonk/ai-with-server (bonk/ai-chat-model chat) then))
+
 (defun bonk/ai-chat-connect (chat &optional then)
-  "Makes sure the server of the model of CHAT is up (starting it if needed), and
-then calls THEN, if given.  If the server cannot be had, says why."
+  "Makes sure the backend of CHAT is ready (for a local model, that its server
+is up, starting it if needed), and then calls THEN, if given.  If it cannot be,
+says why."
   (setf (bonk/ai-chat-status chat) :starting
         (bonk/ai-chat-problem chat) nil
         (bonk/ai-chat-failed chat) nil)
   (bonk/ai-local-changed)
-  (bonk/ai-with-server
-   (bonk/ai-chat-model chat)
+  (bonk/ai-backend-connect
+   (bonk/ai-chat-backend chat)
+   chat
    (lambda (ok reason)
      ;; Ended or closed meanwhile: nothing to do.
      (when (and (bonk/ai-chat-live-p chat) (eq (bonk/ai-chat-status chat) :starting))
@@ -160,14 +229,16 @@ then calls THEN, if given.  If the server cannot be had, says why."
   "Stops the answer of CHAT that is coming in, if any."
   (alexandria:when-let ((process (bonk/ai-chat-request chat)))
     (setf (bonk/ai-chat-stopped chat) t)
+    (ignore-errors (bonk/ai-backend-cancel (bonk/ai-chat-backend chat) chat))
     (ignore-errors (uiop:terminate-process process))))
 
 (defun bonk/ai-chat-end (chat)
   "Ends the session CHAT: the answer coming in stops, the conversation stays
-in its buffer, and its server stops if no other session uses it."
+in its buffer, and its server (if it has one) stops if no other session uses it."
   (bonk/ai-chat-cancel chat)
   (setf (bonk/ai-chat-status chat) :stopped)
-  (bonk/ai-release-server)
+  (when (bonk/ai-backend-server-p (bonk/ai-chat-backend chat))
+    (bonk/ai-release-server))
   (bonk/ai-local-changed))
 
 ;;; --- asking --------------------------------------------------------------------
@@ -199,8 +270,41 @@ in its buffer, and its server stops if no other session uses it."
          (choice (if (listp choices) (first choices) (and (plusp (length choices)) (elt choices 0)))))
     (bonk/ai-string (bonk/ai-json-get choice "delta" "content"))))
 
-(defun bonk/ai-chat-explain (text status)
-  "A line on a failed request: TEXT is what curl and the server said."
+(defmethod bonk/ai-backend-request ((backend (eql :local)) chat text)
+  (declare (ignore text))             ; it is already the last of the history
+  (values (list "-sS" "-N" "--fail-with-body"
+                "-H" "Content-Type: application/json" "--data-binary" "@-"
+                (format nil "~A/v1/chat/completions" (bonk/ai-local-url)))
+          (bonk/ai-chat-body chat)))
+
+(defmethod bonk/ai-backend-parser ((backend (eql :local)))
+  (lambda (line)
+    (cond ((eq line :eof) '())
+          ((and (uiop:string-prefix-p "data: " line)
+                (not (string= line "data: [DONE]")))
+           (let ((json (ignore-errors (yason:parse (subseq line 6))))
+                 (events '()))
+             (when (hash-table-p json)
+               (let ((timings (gethash "timings" json)))
+                 (when (hash-table-p timings)
+                   (push (cons :timings
+                               (append (mapcar (lambda (key)
+                                                 (or (bonk/ai-number (gethash key timings)) 0))
+                                               '("prompt_n" "predicted_n" "predicted_per_second"))
+                                       (list nil)))
+                         events)))
+               ;; An error inside the stream only goes with the rest of what
+               ;; the server said; curl's exit code tells whether it failed.
+               (when (gethash "error" json)
+                 (push (cons :other (subseq line 6)) events))
+               (let ((delta (bonk/ai-chat-delta json)))
+                 (when (and delta (plusp (length delta)))
+                   (push (cons :delta delta) events))))
+             (nreverse events)))
+          ((and (plusp (length line)) (not (uiop:string-prefix-p "data:" line)))
+           (list (cons :other line))))))
+
+(defmethod bonk/ai-backend-explain ((backend (eql :local)) text status)
   (let* ((json (ignore-errors (yason:parse text)))
          (error (bonk/ai-json-get json "error"))
          (message (cond ((hash-table-p error) (bonk/ai-string (gethash "message" error)))
@@ -211,11 +315,17 @@ in its buffer, and its server stops if no other session uses it."
            (bonk/ai-clean (string-trim '(#\space #\newline) text)))
           (t (format nil "curl exited with ~A" status)))))
 
-(defun bonk/ai-chat-finish (chat point answer status problem timings)
+(defun bonk/ai-timings-line (timings)
+  "The line under an answer: tokens in and out and the speed."
+  (format nil "~D tokens in, ~D out at ~,1F tok/s~:[~; (estimated by Odysseus)~]"
+          (first timings) (second timings) (third timings) (fourth timings)))
+
+(defun bonk/ai-chat-finish (chat point answer status problem timings &optional failed)
   "The answer is complete, failed or was stopped: says how, keeps it, and opens
-the next question."
+the next question.  FAILED: the backend saw an error even if curl exited well."
   (setf (bonk/ai-chat-request chat) nil
-        (bonk/ai-chat-partial chat) nil)
+        (bonk/ai-chat-partial chat) nil
+        (bonk/ai-chat-run chat) nil)
   (unless (eq (bonk/ai-chat-status chat) :stopped)
     (setf (bonk/ai-chat-status chat) :idle))
   (unwind-protect
@@ -228,19 +338,14 @@ the next question."
                (setf (bonk/ai-chat-history chat) (butlast (bonk/ai-chat-history chat))))
            (cond ((bonk/ai-chat-stopped chat)
                   (bonk/ai-chat-insert point (format nil "~%[stopped]") 'bonk-ai-dim-attribute))
-                 ((not (eql status 0))
-                  (let ((line (bonk/ai-chat-explain problem status)))
+                 ((or failed (not (eql status 0)))
+                  (let ((line (bonk/ai-backend-explain (bonk/ai-chat-backend chat) problem status)))
                     (setf (bonk/ai-chat-problem chat) line)
                     (bonk/ai-chat-insert point (format nil "~%~A" line) 'bonk-ai-error-attribute)))
-                 ((hash-table-p timings)
-                  (let ((numbers (mapcar (lambda (key)
-                                           (or (bonk/ai-number (gethash key timings)) 0))
-                                         '("prompt_n" "predicted_n" "predicted_per_second"))))
-                    (setf (bonk/ai-chat-timings chat) numbers)
-                    (bonk/ai-chat-insert point
-                                         (format nil "~%~D tokens in, ~D out at ~,1F tok/s"
-                                                 (first numbers) (second numbers) (third numbers))
-                                         'bonk-ai-dim-attribute))))
+                 (timings
+                  (setf (bonk/ai-chat-timings chat) timings)
+                  (bonk/ai-chat-insert point (format nil "~%~A" (bonk/ai-timings-line timings))
+                                       'bonk-ai-dim-attribute)))
            (bonk/ai-chat-insert point (format nil "~%~%"))
            (bonk/ai-chat-heading point "You" 'bonk-ai-title-attribute)
            (bonk/ai-chat-seal chat point)
@@ -250,40 +355,41 @@ the next question."
     (bonk/ai-local-changed)
     (redraw-display)))
 
-(defun bonk/ai-chat-read (chat process point)
-  "Reads the answer from PROCESS (in its own thread) and streams it to POINT."
+(defun bonk/ai-chat-read (chat process point parser)
+  "Reads the answer from PROCESS (in its own thread), each line through PARSER
+(of the backend), and streams it to POINT."
   (let ((answer (make-string-output-stream))
         (other (make-string-output-stream))
-        (timings nil))
-    (handler-case
-        (loop :with output := (uiop:process-info-output process)
-              :for line := (read-line output nil)
-              :while line
-              :do (let ((line (string-right-trim '(#\return) line)))
-                    (cond ((and (uiop:string-prefix-p "data: " line)
-                                (not (string= line "data: [DONE]")))
-                           (let* ((json (ignore-errors (yason:parse (subseq line 6))))
-                                  (delta (and (hash-table-p json) (bonk/ai-chat-delta json))))
-                             (when (hash-table-p json)
-                               (when (hash-table-p (gethash "timings" json))
-                                 (setf timings (gethash "timings" json)))
-                               (when (gethash "error" json)
-                                 (write-line (subseq line 6) other)))
-                             (when (and delta (plusp (length delta)))
-                               (write-string delta answer)
-                               (send-event
-                                (lambda ()
-                                  (when (bonk/ai-chat-live-p chat)
-                                    (bonk/ai-chat-insert point delta)
-                                    (alexandria:when-let ((partial (bonk/ai-chat-partial chat)))
-                                      (loop :for character :across delta
-                                            :do (vector-push-extend character partial)))
-                                    (redraw-display)))))))
-                          ((plusp (length line))
-                           (unless (uiop:string-prefix-p "data:" line)
-                             (write-line line other))))))
-      (error (condition)
-        (format other "~A~%" condition)))
+        (timings nil)
+        (failed nil))
+    (flet ((handle (events)
+             (loop :for (kind . value) :in events
+                   :do (case kind
+                         (:timings (setf timings value))
+                         (:error (setf failed t) (write-line value other))
+                         (:other (write-line value other))
+                         (:run (send-event (lambda () (when (bonk/ai-chat-request chat)
+                                                        (setf (bonk/ai-chat-run chat) value)))))
+                         (:delta
+                          (let ((delta value))
+                            (write-string delta answer)
+                            (send-event
+                             (lambda ()
+                               (when (bonk/ai-chat-live-p chat)
+                                 (bonk/ai-chat-insert point delta)
+                                 (alexandria:when-let ((partial (bonk/ai-chat-partial chat)))
+                                   (loop :for character :across delta
+                                         :do (vector-push-extend character partial)))
+                                 (redraw-display))))))))))
+      (handler-case
+          (progn
+            (loop :with output := (uiop:process-info-output process)
+                  :for line := (read-line output nil)
+                  :while line
+                  :do (handle (funcall parser (string-right-trim '(#\return) line))))
+            (handle (funcall parser :eof)))
+        (error (condition)
+          (format other "~A~%" condition))))
     (let ((status (ignore-errors (uiop:wait-process process)))
           (errors (ignore-errors
                    (uiop:slurp-stream-string (uiop:process-info-error-output process)))))
@@ -291,16 +397,17 @@ the next question."
        (lambda ()
          (bonk/ai-chat-finish chat point (get-output-stream-string answer) status
                               (concatenate 'string (get-output-stream-string other) (or errors ""))
-                              timings))))))
+                              timings failed))))))
 
 (defun bonk/ai-chat-submit (chat)
-  "Sends what is under the last \"You\" heading.  The server is up."
+  "Sends what is under the last \"You\" heading.  The backend is ready."
   (let ((buffer (bonk/ai-chat-buffer chat))
-        (text (bonk/ai-chat-input-text chat)))
+        (text (bonk/ai-chat-input-text chat))
+        (backend (bonk/ai-chat-backend chat)))
     (when (string= text "")
       (message "AI: nothing to send: type under the last \"You\" heading")
       (return-from bonk/ai-chat-submit))
-    (when (null (bonk/ai-chat-history chat))
+    (when (and (null (bonk/ai-chat-history chat)) (not (bonk/ai-chat-named chat)))
       ;; The first question names the session.
       (setf (bonk/ai-chat-name chat) (bonk/ai-chat-title text)))
     (let ((point (copy-point (buffer-end-point buffer) :left-inserting)))
@@ -321,27 +428,28 @@ the next question."
                                                       :adjustable t :fill-pointer t))
       (bonk/ai-local-changed)
       (handler-case
-          (let ((process (uiop:launch-program
-                          (list *bonk-ai-curl* "-sS" "-N" "--fail-with-body"
-                                "-H" "Content-Type: application/json" "--data-binary" "@-"
-                                (format nil "~A/v1/chat/completions" (bonk/ai-local-url)))
-                          :input :stream :output :stream :error-output :stream
-                          :external-format :utf-8)))
-            (let ((input (uiop:process-info-input process)))
-              (write-string (bonk/ai-chat-body chat) input)
-              (close input))
-            (setf (bonk/ai-chat-request chat) process)
-            (bt2:make-thread (lambda () (bonk/ai-chat-read chat process point))
-                             :name "bonk-ai answer"))
+          (multiple-value-bind (arguments input) (bonk/ai-backend-request backend chat text)
+            (let ((process (uiop:launch-program (cons *bonk-ai-curl* arguments)
+                                                :input :stream :output :stream :error-output :stream
+                                                :external-format :utf-8))
+                  (parser (bonk/ai-backend-parser backend)))
+              (let ((stream (uiop:process-info-input process)))
+                (write-string input stream)
+                (close stream))
+              (setf (bonk/ai-chat-request chat) process)
+              (bt2:make-thread (lambda () (bonk/ai-chat-read chat process point parser))
+                               :name "bonk-ai answer")))
         (error (condition)
           (bonk/ai-chat-finish chat point "" 1 (princ-to-string condition) nil))))))
 
 (defun bonk/ai-chat-send (chat)
-  "Sends the question of CHAT, starting its server first if needed."
+  "Sends the question of CHAT, getting its backend ready first (for a local
+model, starting its server) if needed."
   (cond ((bonk/ai-chat-request chat)
          (message "AI: still answering; C-c C-k stops it"))
         ((eq (bonk/ai-chat-status chat) :starting)
-         (message "AI: waiting for the ~A server" (bonk/ai-model-name chat)))
+         (message "AI: waiting for ~:[the ~A server~;~A on Odysseus~]"
+                  (eq (bonk/ai-chat-backend chat) :odysseus) (bonk/ai-model-name chat)))
         ((string= "" (bonk/ai-chat-input-text chat))
          (message "AI: nothing to send: type under the last \"You\" heading"))
         (t
@@ -363,9 +471,17 @@ the list never looked, found now."
               :key (lambda (model) (getf model :name)) :test #'equal)
         (first models))))
 
+(defun bonk/ai-same-model-p (one other)
+  "Are the models ONE and OTHER the same (the same id, and for Odysseus the
+same endpoint)?"
+  (and (equal (getf one :id) (getf other :id))
+       (equal (getf one :endpoint-id) (getf other :endpoint-id))
+       (eq (bonk/ai-model-backend one) (bonk/ai-model-backend other))))
+
 (defun bonk/ai-launch-local (model &optional prompt)
-  "Launches a session with MODEL: the chat, and its server.  With a PROMPT it
-is sent as soon as the server is up; the session is returned."
+  "Launches a session with MODEL (a local one or one of Odysseus): the chat,
+and its server if it has one.  With a PROMPT it is sent as soon as the backend
+is ready; the session is returned."
   (let ((chat (bonk/ai-new-chat model)))
     (if (and prompt (plusp (length prompt)))
         (progn
@@ -384,11 +500,12 @@ is sent as soon as the server is up; the session is returned."
               (buffer-end-point (bonk/ai-chat-buffer chat))))
 
 (defun bonk/ai-chat-set-model (chat model)
-  "Moves CHAT to MODEL.  The conversation goes on; the server of the old model
-stops if nothing else uses it, and the new one starts if the session is active."
+  "Moves CHAT to MODEL, of the same backend.  The conversation goes on; for a
+local model, the server of the old one stops if nothing else uses it, and the
+new one starts if the session is active."
   (cond ((bonk/ai-chat-request chat)
          (message "AI: stop the answer first (C-c C-k)"))
-        ((string= (getf model :id) (getf (bonk/ai-chat-model chat) :id))
+        ((bonk/ai-same-model-p model (bonk/ai-chat-model chat))
          (message "AI: ~A already talks to ~A" (bonk/ai-chat-name chat) (getf model :name)))
         (t
          (let ((active (not (eq (bonk/ai-chat-status chat) :stopped))))
@@ -398,20 +515,24 @@ stops if nothing else uses it, and the new one starts if the session is active."
                  (bonk/ai-chat-failed chat) nil)
            (when (null (bonk/ai-chat-history chat))
              (bonk/ai-chat-reset chat))
-           (bonk/ai-release-server)
+           (when (bonk/ai-backend-server-p (bonk/ai-chat-backend chat))
+             (bonk/ai-release-server))
            (if active
                (bonk/ai-chat-connect chat)
                (bonk/ai-local-changed))
            (message "AI: ~A now talks to ~A" (bonk/ai-chat-name chat) (getf model :name))))))
 
-(defun bonk/ai-prompt-local-model (prompt &optional exclude)
-  "Asks for a local model by name (with completion); EXCLUDE is a name not to
-offer.  The model, or NIL."
-  (let* ((models (remove exclude (bonk/ai-local-models t)
+(defun bonk/ai-prompt-local-model (prompt &optional exclude (backend :local))
+  "Asks for a model of BACKEND by name (with completion); EXCLUDE is a name not
+to offer.  The model, or NIL."
+  (let* ((models (remove exclude (bonk/ai-backend-models backend)
                          :key (lambda (model) (getf model :name)) :test #'equal))
          (names (mapcar (lambda (model) (getf model :name)) models)))
     (if (null names)
-        (progn (message "AI: no other local model in ~{~A~^:~}" *bonk-ai-model-path*) nil)
+        (progn (if (eq backend :local)
+                   (message "AI: no other local model in ~{~A~^:~}" *bonk-ai-model-path*)
+                   (message "AI: Odysseus offers no other model"))
+               nil)
         (let ((name (prompt-for-string prompt
                                        :completion-function (lambda (text) (completion-strings text names))
                                        :test-function (lambda (text) (member text names :test #'string=)))))
@@ -445,33 +566,53 @@ model (`*bonk-ai-default-local-model*') if none is active."
         (message "AI: no answer to stop"))))
 
 (define-command bonk-ai-chat-clear () ()
-  "Starts a new conversation in this session (the old one is forgotten)."
+  "Starts a new conversation in this session (the old one is forgotten here;
+an Odysseus instance keeps it in its own list)."
   (alexandria:when-let ((chat (bonk/ai-current-chat)))
     (if (bonk/ai-chat-request chat)
         (message "AI: stop the answer first (C-c C-k)")
         (bonk/ai-chat-reset chat))))
 
 (define-command bonk-ai-chat-model () ()
-  "Moves this session to another local model."
+  "Moves this session to another model of the same kind (local, or Odysseus)."
   (alexandria:when-let* ((chat (bonk/ai-current-chat))
                          (model (bonk/ai-prompt-local-model
                                  (format nil "Model (now ~A): " (bonk/ai-model-name chat))
-                                 (bonk/ai-model-name chat))))
+                                 (bonk/ai-model-name chat)
+                                 (bonk/ai-chat-backend chat))))
     (bonk/ai-chat-set-model chat model)))
 
 (define-command bonk-ai-chat-end () ()
-  "Ends this session: its conversation stays here, and its server stops if no
-other session uses it.  Sending again wakes it up."
+  "Ends this session: its conversation stays here, and its server (if it has
+one) stops if no other session uses it.  Sending again wakes it up."
   (alexandria:when-let ((chat (bonk/ai-current-chat)))
     (if (eq (bonk/ai-chat-status chat) :stopped)
         (message "AI: this session has already ended")
         (progn (bonk/ai-chat-end chat)
                (message "AI: ~A ended" (bonk/ai-chat-name chat))))))
 
+(defvar *bonk-ai-ask-target* "local"
+  "Who `bonk-ai-ask' asked last: \"local\" or \"odysseus\".")
+
+(defun bonk/ai-ask-backend ()
+  "Who `bonk-ai-ask' asks: always the local model if Odysseus has no address;
+if it has one, whoever you pick (the last one is offered).  NIL if cancelled."
+  (if (null (bonk/ai-odysseus-url))
+      :local
+      (let* ((choices '("local" "odysseus"))
+             (answer (prompt-for-string
+                      (format nil "Ask whom (local / odysseus at ~A): " (bonk/ai-odysseus-host))
+                      :initial-value *bonk-ai-ask-target*
+                      :completion-function (lambda (text) (completion-strings text choices))
+                      :test-function (lambda (text) (member text choices :test #'string=)))))
+        (setf *bonk-ai-ask-target* answer)
+        (if (string= answer "odysseus") :odysseus :local))))
+
 (define-command bonk-ai-ask () ()
-  "Asks a local model about the selection, or the whole buffer if nothing is
+  "Asks a model about the selection, or the whole buffer if nothing is
 selected: the question is read in the minibuffer and the text goes along as a
-code block, in the local session used last (or a new one)."
+code block, in the session used last (or a new one).  The model is a local
+one; if Odysseus has an address, it asks first whether to ask it instead."
   (block ask
     (let* ((source (current-buffer))
            (marked (buffer-mark-p source))
@@ -479,15 +620,26 @@ code block, in the local session used last (or a new one)."
                      (points-to-string (region-beginning source) (region-end source))
                      (points-to-string (buffer-start-point source) (buffer-end-point source))))
            (language (or (and (buffer-filename source) (pathname-type (buffer-filename source))) ""))
-           (chat (first (bonk/ai-active-chats)))
-           (model (and (null chat) (bonk/ai-default-local-model))))
+           (backend (or (bonk/ai-ask-backend) (return-from ask)))
+           (chat (first (bonk/ai-active-chats nil backend)))
+           (model (and (null chat)
+                       (if (eq backend :odysseus)
+                           (bonk/ai-odysseus-default-model)
+                           (bonk/ai-default-local-model)))))
       (when (and (null chat) (null model))
-        (message "AI: no local model in ~{~A~^:~}" *bonk-ai-model-path*)
+        (if (eq backend :odysseus)
+            (message "AI: Odysseus has no model to offer yet (~A)" (bonk/ai-odysseus-status-text))
+            (message "AI: no local model in ~{~A~^:~}" *bonk-ai-model-path*))
         (return-from ask))
       (when (and chat (or (bonk/ai-chat-request chat) (eq (bonk/ai-chat-status chat) :starting)))
         (message "AI: ~A is busy; try again when the answer is done" (bonk/ai-chat-name chat))
         (return-from ask))
-      (let ((question (prompt-for-string (if marked "Ask about the selection: " "Ask about this buffer: "))))
+      (let ((question (prompt-for-string
+                       (if (eq backend :odysseus)
+                           ;; It leaves this machine: the prompt says what and where to.
+                           (format nil "Ask Odysseus at ~A about ~:[this buffer~;the selection~] (~D characters): "
+                                   (bonk/ai-odysseus-host) marked (length text))
+                           (if marked "Ask about the selection: " "Ask about this buffer: ")))))
         (when (and (< *bonk-ai-ask-max-chars* (length text))
                    (not (prompt-for-y-or-n-p
                          (format nil "That is about ~D tokens, more than the context may hold. Send anyway?"

@@ -1,12 +1,16 @@
 ;;;; refresh.lisp
 ;;;;
 ;;;; What keeps the panel up to date: the refresh, its timers, and the hooks that
-;;;; make the detail follow the cursor and close the windows on leaving.
+;;;; make the detail follow the cursor and close the windows on leaving.  The
+;;;; refresh also starts the check of Odysseus (odysseus.lisp).
 
 (in-package :lem-user)
 
 (defun bonk/ai-refresh ()
-  "Fetches the list in another thread and paints it on return."
+  "Fetches the list in another thread and paints it on return.  The check of
+Odysseus (if it has an address) goes in a thread of its own, so a host that
+does not answer never holds the list back."
+  (bonk/ai-odysseus-refresh)
   (let ((generation (incf *bonk-ai-generation*))
         (all *bonk-ai-all*)
         (origin *bonk-ai-origin-directory*))

@@ -4,7 +4,7 @@
 ;;;; init.lisp instead of this system.
 
 (defsystem "ai-mode"
-  :description "One panel for Claude Code sessions and chats with local models, in Lem."
+  :description "One panel for Claude Code sessions and chats with local models and Odysseus, in Lem."
   :license "MIT"
   :pathname "src"
   :serial t
@@ -20,6 +20,7 @@
                (:file "terminals")
                (:file "local-server")
                (:file "local-chat")
+               (:file "odysseus")
                (:file "list")
                (:file "detail")
                (:file "refresh")

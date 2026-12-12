@@ -74,9 +74,10 @@ with WHO :user, :assistant or :tool."
                           (push (cons :tool (bonk/ai-tool-summary block)) result)))))))))
     (nreverse result)))
 
-(defun bonk/ai-transcript (session-id width)
-  "Reads the end of the conversation SESSION-ID.  Returns a plist with :body
-(lines for the detail), :model, :input-tokens and :title; or NIL if there is no file."
+(defun bonk/ai-transcript-read (session-id)
+  "Reads the end of the conversation SESSION-ID.  Returns a plist with
+:messages (a list of (WHO . TEXT), WHO :user, :assistant or :tool, newest
+first), :model, :input-tokens and :title; or NIL if there is no file."
   (alexandria:when-let ((file (bonk/ai-transcript-file session-id)))
     (let ((messages '()) (model nil) (input-tokens nil) (title nil))
       (dolist (line (bonk/ai-read-tail file *bonk-ai-transcript-bytes*))
@@ -106,6 +107,13 @@ with WHO :user, :assistant or :tool."
                                 (setf input-tokens (reduce #'+ parts)))))))
                       (dolist (message (bonk/ai-record-messages record))
                         (push message messages)))))))))
+      (list :messages messages :model model :input-tokens input-tokens :title title))))
+
+(defun bonk/ai-transcript (session-id width)
+  "Reads the end of the conversation SESSION-ID.  Returns a plist with :body
+(lines for the detail), :model, :input-tokens and :title; or NIL if there is no file."
+  (alexandria:when-let ((found (bonk/ai-transcript-read session-id)))
+    (let ((messages (getf found :messages)))
       ;; MESSAGES goes from newest to oldest.  The last 40 are enough.
       (let ((body '()))
         (dolist (message (reverse (subseq messages 0 (min 40 (length messages)))))
@@ -123,4 +131,21 @@ with WHO :user, :assistant or :tool."
                  (dolist (line lines) (push line body)))
                 (:tool
                  (dolist (line lines) (push (cons line 'bonk-ai-dim-attribute) body)))))))
-        (list :body (nreverse body) :model model :input-tokens input-tokens :title title)))))
+        (list :body (nreverse body) :model (getf found :model)
+              :input-tokens (getf found :input-tokens) :title (getf found :title))))))
+
+(defun bonk/ai-transcript-context (messages count)
+  "The last COUNT of MESSAGES (as `bonk/ai-transcript-read' gives them, newest
+first) as one text, oldest first, each one cut at 2,000 characters: for sending
+them as context.  Two values: the text and how many messages it has."
+  (let ((chosen (reverse (subseq messages 0 (min count (length messages))))))
+    (values
+     (with-output-to-string (out)
+       (dolist (message chosen)
+         (destructuring-bind (who . text) message
+           (let ((text (if (< 2000 (length text))
+                           (concatenate 'string (subseq text 0 2000) " […]")
+                           text)))
+             (format out "~A~A~%~%" (ecase who (:user "user: ") (:assistant "claude: ") (:tool ""))
+                     text)))))
+     (length chosen))))
