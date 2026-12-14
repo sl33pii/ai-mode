@@ -104,4 +104,7 @@ late answers are dropped. Rules that follow:
 
 Every file starts with a `;;;;` header saying what it holds. README.md is the
 user guide, first person, with screenshots in `img/`; update it when keys or
-settings change. `dotfiles` pins this repo at a commit in its `install.sh`.
+settings change. `dotfiles` does not pin this repo: its `init.lisp` clones it
+into `~/.local/share/lem/extensions/` on first start and
+`M-x bonk-update-extensions` pulls master, so a merge reaches it on the next
+update and Lem restart.
