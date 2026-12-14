@@ -91,6 +91,12 @@ late answers are dropped. Rules that follow:
 - Test Odysseus against a stub server on a free port (it imitates what a real
   1.0.3 instance answers); a real instance only with its owner's go-ahead, with
   short prompts, one at a time, deleting nothing.
+- The terminals the panel shows are put back on line 1 after each paint (an
+  `:after` method on `lem-terminal/terminal:render`) and on `Enter`. Lem
+  scrolls a terminal window down when it shrinks for a moment (the key popup)
+  and never back, so the prompt of Claude Code, near the bottom, left the top
+  of the screen hidden. Only a window the whole buffer fits in is moved, so
+  the history (`C-x [`, the wheel) is not.
 - Must keep working in the ncurses frontend (it is all text).
 - Linux only: terminals are matched to sessions through `/proc`.
 
