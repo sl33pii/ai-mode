@@ -1,7 +1,7 @@
 ;;;; terminals.lisp
 ;;;;
-;;;; Sessions and Lem terminals: which sessions already live in one, and opening
-;;;; one to enter a session.
+;;;; Sessions and Lem terminals: which sessions already live in one, opening
+;;;; one to enter a session, and keeping its screen in view.
 
 (in-package :lem-user)
 
@@ -40,10 +40,40 @@ session this panel opened in it, or NIL."
                          (and (first entry) (member (first entry) ancestors)))
                        terminals)))))
 
+;;; --- keeping the screen in view --------------------------------------------------
+;;; The buffer of a Lem terminal holds only the rows of its screen and the
+;;; terminal is as tall as its window, so the window must start on line 1.
+;;; Lem does not keep it there.  When the window shrinks (the key popup of
+;;; C-SPC, a bottom window), it is drawn once before the terminal is resized:
+;;; the cursor on Claude Code's prompt falls below it and Lem scrolls down to
+;;; show it.  When the window grows back nothing scrolls it up, and the prompt,
+;;; always near the bottom, never makes Lem do it: the top rows stay hidden and
+;;; the window ends in empty lines, a bit more after each popup.  Lem also keeps
+;;; that view for the buffer when the panel takes its window, and Enter brought
+;;; it back.  So the terminals the panel shows are put back on line 1 after
+;;; each paint and on entering.
+(defun bonk/ai-fit-terminal-view (buffer)
+  "Puts each window showing BUFFER back on line 1 if the whole buffer fits in
+it.  A window shorter than the buffer (the terminal is still bigger, or the
+history is shown above the screen) is left to Lem."
+  (dolist (window (lem-terminal/terminal:buffer-windows buffer))
+    (let ((view (window-view-point window)))
+      (when (and (not (start-buffer-p view))
+                 (<= (buffer-nlines buffer) (window-height-without-modeline window)))
+        (buffer-start view)))))
+
+;; After each paint of a terminal the panel showed.  It runs in the editor
+;; thread (the render timer of the terminal) and only moves window points.
+(defmethod lem-terminal/terminal:render :after ((terminal lem-terminal/terminal::terminal))
+  (let ((buffer (lem-terminal/terminal::terminal-buffer terminal)))
+    (when (buffer-value buffer 'bonk-ai-fit-view)
+      (bonk/ai-fit-terminal-view buffer))))
+
 ;;; --- entering a session ----------------------------------------------------------
 (defun bonk/ai-show-session-buffer (buffer)
   "Shows BUFFER (a terminal) in the place of the panel, or jumps to the window
-that already shows it, and fits the terminal to the size of the window."
+that already shows it, fits the terminal to the size of the window and shows
+its screen from the first row."
   ;; The windows of the panel go first, so that the terminal is measured with
   ;; the width it will really have.
   (bonk/ai-close-windows)
@@ -51,7 +81,11 @@ that already shows it, and fits the terminal to the size of the window."
     (switch-to-window window)
     (switch-to-buffer buffer))
   (alexandria:when-let ((terminal (lem-terminal/terminal-mode::buffer-terminal buffer)))
-    (lem-terminal/terminal-mode::resize-terminal terminal (current-window))))
+    (setf (buffer-value buffer 'bonk-ai-fit-view) t)
+    (lem-terminal/terminal-mode::resize-terminal terminal (current-window))
+    ;; Now too: an idle session draws nothing, so no paint would fix the view
+    ;; Lem kept for the buffer.
+    (bonk/ai-fit-terminal-view buffer)))
 
 (defun bonk/ai-open-terminal (name program argv key)
   "Opens PROGRAM with ARGV (a list of strings, the first one the program

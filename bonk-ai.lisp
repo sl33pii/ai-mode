@@ -48,7 +48,8 @@
 ;;;;                      each is served
 ;;;;   plan.lisp          what the detail of a row will show
 ;;;;   windows.lisp       the mode, the buffers and the windows
-;;;;   terminals.lisp     sessions that live in a Lem terminal; opening one
+;;;;   terminals.lisp     sessions that live in a Lem terminal; opening one;
+;;;;                      keeping its screen in view
 ;;;;   local-server.lisp  the local server: started on demand, stopped when no
 ;;;;                      active session uses its model
 ;;;;   local-chat.lisp    the chat buffers, and their backends: what a local
@@ -95,7 +96,10 @@
 ;;;; `lem-vi-mode/core:mode-specific-keymaps' and, to enter a session, four of
 ;;;; the terminal: `lem-terminal/terminal-mode::call-with-new-terminal-buffer',
 ;;;; `::resize-terminal', `lem-terminal/terminal::terminal-viscus' and
-;;;; `lem-terminal/ffi::terminal-pid'.
+;;;; `lem-terminal/ffi::terminal-pid'.  To keep the screen of a session in
+;;;; view, an :after method on `lem-terminal/terminal:render' (for the class
+;;;; `lem-terminal/terminal::terminal', reading `::terminal-buffer') and
+;;;; `lem-terminal/terminal:buffer-windows'.
 ;;;; From Claude Code it depends on: the output of `claude agents --json' and
 ;;;; of `claude logs', and on two undocumented formats under ~/.claude/projects
 ;;;; (the .jsonl conversations and subagents/*.meta.json), read defensively.
